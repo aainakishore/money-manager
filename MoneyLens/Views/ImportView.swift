@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ImportView: View {
     @EnvironmentObject private var store: SpendingStore
+    @EnvironmentObject private var appState: AppState
     @State private var receiptText = ImportSamples.blinkitText
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var parsedTransaction: SpendTransaction?
@@ -11,8 +12,10 @@ struct ImportView: View {
     @State private var showDuplicateAlert = false
     @State private var showCategoryReview = false
     @State private var uncertainItems: [LineItem] = []
+    @State private var importedViaURL = false
 
     private let parser = ReceiptImportParser(calendar: SampleData.calendar)
+    private let smsParser = SMSTransactionParser()
 
     var body: some View {
         NavigationStack {
@@ -21,6 +24,10 @@ struct ImportView: View {
                     Text("Import order")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(MoneyLensTheme.text)
+
+                    if importedViaURL {
+                        SMSSourceBanner()
+                    }
 
                     inputCard
 
@@ -44,6 +51,12 @@ struct ImportView: View {
                 }
             }
             .navigationTitle("Import")
+            .onAppear { consumePendingImport() }
+            .onChange(of: appState.pendingImportText) { _, newValue in
+                if newValue != nil {
+                    consumePendingImport()
+                }
+            }
             .onChange(of: selectedPhoto) { _, newValue in
                 guard let newValue else { return }
                 Task { await readPhoto(newValue) }
@@ -93,6 +106,7 @@ struct ImportView: View {
 
                 HStack(spacing: 8) {
                     Button {
+                        importedViaURL = false
                         parseCurrentText(source: .manual)
                     } label: {
                         Label("Parse text", systemImage: "wand.and.stars")
@@ -110,6 +124,7 @@ struct ImportView: View {
                     .disabled(isReadingImage)
 
                     Button {
+                        importedViaURL = false
                         receiptText = ImportSamples.blinkitText
                         parsedTransaction = nil
                         statusMessage = "Sample order restored."
@@ -126,6 +141,26 @@ struct ImportView: View {
 
     // MARK: - Actions
 
+    private func consumePendingImport() {
+        guard let text = appState.pendingImportText,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+
+        receiptText = text
+        importedViaURL = true
+        appState.clearPending()
+
+        if let sms = smsParser.parse(text), sms.isValid {
+            parsedTransaction = makeSMSImportTransaction(from: sms)
+            statusMessage = "Bank SMS received - review and save."
+            uncertainItems = []
+        } else {
+            statusMessage = "Bank SMS received - trying generic parser."
+            parseCurrentText(source: .paymentNotification)
+        }
+    }
+
     private func parseCurrentText(source: TransactionSource) {
         parsedTransaction = parser.parse(text: receiptText, source: source, importedAt: Date())
         if let tx = parsedTransaction {
@@ -137,6 +172,36 @@ struct ImportView: View {
         } else {
             statusMessage = "Could not find a usable total or item prices. Try a clearer receipt/order summary."
         }
+    }
+
+    private func makeSMSImportTransaction(from sms: SMSTransaction) -> SpendTransaction {
+        let category = categoryForSMSMerchant(sms.merchant)
+        let note = sms.upiRef.map { "UPI Ref \($0)" } ?? "Bank SMS"
+        let itemName = "\(sms.merchant) payment (\(note))"
+
+        return SpendTransaction(
+            date: sms.date ?? Date(),
+            merchant: sms.merchant,
+            sourceApp: sms.bankName ?? "Bank SMS",
+            paymentApp: "UPI",
+            amount: sms.amount,
+            category: category,
+            source: .paymentNotification,
+            items: [
+                LineItem(name: itemName, quantity: 1, unitPrice: sms.amount, category: category, categoryConfidence: .medium)
+            ],
+            confidence: 0.86
+        )
+    }
+
+    private func categoryForSMSMerchant(_ merchant: String) -> SpendCategory {
+        let lower = merchant.lowercased()
+        if ["swiggy", "zomato"].contains(where: { lower.contains($0) }) { return .foodDelivery }
+        if ["blinkit", "zepto", "bigbasket", "jiomart"].contains(where: { lower.contains($0) }) { return .groceries }
+        if ["uber", "ola", "rapido"].contains(where: { lower.contains($0) }) { return .transport }
+        if ["netflix", "spotify", "prime", "hotstar"].contains(where: { lower.contains($0) }) { return .subscriptions }
+        if ["amazon", "myntra", "nykaa"].contains(where: { lower.contains($0) }) { return .shopping }
+        return .other
     }
 
     private func attemptSave(_ transaction: SpendTransaction) {
@@ -185,10 +250,33 @@ struct ImportView: View {
                 return
             }
             receiptText = try await ReceiptTextRecognizer.recognizeText(in: image)
+            importedViaURL = false
             parseCurrentText(source: .screenshotOCR)
         } catch {
             statusMessage = "Screenshot reading failed: \(error.localizedDescription)"
         }
+    }
+}
+
+private struct SMSSourceBanner: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "message.fill")
+                .foregroundStyle(MoneyLensTheme.teal)
+                .font(.system(size: 12))
+            Text("Auto-detected from bank SMS via Shortcuts")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(MoneyLensTheme.teal)
+            Spacer()
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .background(MoneyLensTheme.teal.opacity(0.10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(MoneyLensTheme.teal.opacity(0.25), lineWidth: 0.5)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 

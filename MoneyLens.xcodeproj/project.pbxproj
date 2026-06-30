@@ -26,6 +26,13 @@
 		100000000000000000000117 /* ReceiptTextRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000018 /* ReceiptTextRecognizer.swift */; };
 		100000000000000000000118 /* ImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000019 /* ImportView.swift */; };
 		100000000000000000000119 /* MoneyLensTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000020 /* MoneyLensTheme.swift */; };
+		100000000000000000000120 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000021 /* AppState.swift */; };
+		100000000000000000000121 /* SMSTransactionParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000022 /* SMSTransactionParser.swift */; };
+		100000000000000000000122 /* MarketModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000023 /* MarketModels.swift */; };
+		100000000000000000000123 /* MarketDataService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000024 /* MarketDataService.swift */; };
+		100000000000000000000124 /* FinanceNewsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000025 /* FinanceNewsService.swift */; };
+		100000000000000000000125 /* MarketPulseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000026 /* MarketPulseView.swift */; };
+		100000000000000000000126 /* MoneyLensTheme+Market.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000027 /* MoneyLensTheme+Market.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -49,6 +56,13 @@
 		100000000000000000000018 /* ReceiptTextRecognizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptTextRecognizer.swift; sourceTree = "<group>"; };
 		100000000000000000000019 /* ImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportView.swift; sourceTree = "<group>"; };
 		100000000000000000000020 /* MoneyLensTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoneyLensTheme.swift; sourceTree = "<group>"; };
+		100000000000000000000021 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		100000000000000000000022 /* SMSTransactionParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SMSTransactionParser.swift; sourceTree = "<group>"; };
+		100000000000000000000023 /* MarketModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketModels.swift; sourceTree = "<group>"; };
+		100000000000000000000024 /* MarketDataService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketDataService.swift; sourceTree = "<group>"; };
+		100000000000000000000025 /* FinanceNewsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinanceNewsService.swift; sourceTree = "<group>"; };
+		100000000000000000000026 /* MarketPulseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketPulseView.swift; sourceTree = "<group>"; };
+		100000000000000000000027 /* MoneyLensTheme+Market.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MoneyLensTheme+Market.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -94,6 +108,7 @@
 			isa = PBXGroup;
 			children = (
 				100000000000000000000001 /* MoneyLensApp.swift */,
+				100000000000000000000021 /* AppState.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -107,6 +122,7 @@
 				100000000000000000000005 /* SpendingAnalyzer.swift */,
 				100000000000000000000006 /* SampleData.swift */,
 				100000000000000000000017 /* ReceiptImportParser.swift */,
+				100000000000000000000023 /* MarketModels.swift */,
 			);
 			path = Domain;
 			sourceTree = "<group>";
@@ -117,6 +133,9 @@
 				100000000000000000000007 /* SpendingStore.swift */,
 				100000000000000000000008 /* AppFormatters.swift */,
 				100000000000000000000018 /* ReceiptTextRecognizer.swift */,
+				100000000000000000000022 /* SMSTransactionParser.swift */,
+				100000000000000000000024 /* MarketDataService.swift */,
+				100000000000000000000025 /* FinanceNewsService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -125,12 +144,14 @@
 			isa = PBXGroup;
 			children = (
 				100000000000000000000020 /* MoneyLensTheme.swift */,
+				100000000000000000000027 /* MoneyLensTheme+Market.swift */,
 				100000000000000000000009 /* ContentView.swift */,
 				100000000000000000000010 /* DashboardView.swift */,
 				100000000000000000000011 /* TransactionsView.swift */,
 				100000000000000000000012 /* TransactionDetailView.swift */,
 				100000000000000000000019 /* ImportView.swift */,
 				100000000000000000000013 /* InsightsView.swift */,
+				100000000000000000000026 /* MarketPulseView.swift */,
 				100000000000000000000014 /* SourcesView.swift */,
 			);
 			path = Views;
@@ -214,22 +235,29 @@
 			buildActionMask = 2147483647;
 			files = (
 				100000000000000000000101 /* MoneyLensApp.swift in Sources */,
+				100000000000000000000120 /* AppState.swift in Sources */,
 				100000000000000000000102 /* SpendCategory.swift in Sources */,
 				100000000000000000000103 /* TransactionSource.swift in Sources */,
 				100000000000000000000104 /* SpendingModels.swift in Sources */,
 				100000000000000000000105 /* SpendingAnalyzer.swift in Sources */,
 				100000000000000000000106 /* SampleData.swift in Sources */,
 				100000000000000000000116 /* ReceiptImportParser.swift in Sources */,
+				100000000000000000000122 /* MarketModels.swift in Sources */,
 				100000000000000000000107 /* SpendingStore.swift in Sources */,
 				100000000000000000000108 /* AppFormatters.swift in Sources */,
 				100000000000000000000117 /* ReceiptTextRecognizer.swift in Sources */,
+				100000000000000000000121 /* SMSTransactionParser.swift in Sources */,
+				100000000000000000000123 /* MarketDataService.swift in Sources */,
+				100000000000000000000124 /* FinanceNewsService.swift in Sources */,
 				100000000000000000000119 /* MoneyLensTheme.swift in Sources */,
+				100000000000000000000126 /* MoneyLensTheme+Market.swift in Sources */,
 				100000000000000000000109 /* ContentView.swift in Sources */,
 				100000000000000000000110 /* DashboardView.swift in Sources */,
 				100000000000000000000111 /* TransactionsView.swift in Sources */,
 				100000000000000000000112 /* TransactionDetailView.swift in Sources */,
 				100000000000000000000118 /* ImportView.swift in Sources */,
 				100000000000000000000113 /* InsightsView.swift in Sources */,
+				100000000000000000000125 /* MarketPulseView.swift in Sources */,
 				100000000000000000000114 /* SourcesView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -357,6 +385,15 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = MoneyLens;
+				INFOPLIST_KEY_CFBundleURLTypes = (
+					{
+						CFBundleTypeRole = Editor;
+						CFBundleURLName = com.moneylens.import;
+						CFBundleURLSchemes = (
+							moneylens,
+						);
+					},
+				);
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -387,6 +424,15 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = MoneyLens;
+				INFOPLIST_KEY_CFBundleURLTypes = (
+					{
+						CFBundleTypeRole = Editor;
+						CFBundleURLName = com.moneylens.import;
+						CFBundleURLSchemes = (
+							moneylens,
+						);
+					},
+				);
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
