@@ -33,6 +33,30 @@
 		100000000000000000000124 /* FinanceNewsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000025 /* FinanceNewsService.swift */; };
 		100000000000000000000125 /* MarketPulseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000026 /* MarketPulseView.swift */; };
 		100000000000000000000126 /* MoneyLensTheme+Market.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000027 /* MoneyLensTheme+Market.swift */; };
+		100000000000000000000127 /* AppLockManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000028 /* AppLockManager.swift */; };
+		100000000000000000000128 /* AppLockOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000029 /* AppLockOverlay.swift */; };
+		100000000000000000000129 /* QuickLogAppIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000030 /* QuickLogAppIntent.swift */; };
+		100000000000000000000130 /* AICoachService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000031 /* AICoachService.swift */; };
+		100000000000000000000131 /* CASPortfolioParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000032 /* CASPortfolioParser.swift */; };
+		100000000000000000000132 /* CoachView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000033 /* CoachView.swift */; };
+		100000000000000000000133 /* LocalLLMService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000034 /* LocalLLMService.swift */; };
+		100000000000000000000134 /* DedupeReviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000035 /* DedupeReviewView.swift */; };
+		100000000000000000000135 /* UPILinkService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000036 /* UPILinkService.swift */; };
+		100000000000000000000136 /* PayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000037 /* PayView.swift */; };
+		100000000000000000000137 /* SecureStorageService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000038 /* SecureStorageService.swift */; };
+		100000000000000000000138 /* NetWorthManagerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000039 /* NetWorthManagerView.swift */; };
+		100000000000000000000139 /* PortfolioAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000040 /* PortfolioAnalyzer.swift */; };
+		100000000000000000000140 /* ActionQueueService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000041 /* ActionQueueService.swift */; };
+		100000000000000000000141 /* PortfolioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000042 /* PortfolioView.swift */; };
+		100000000000000000000142 /* BillsCockpitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000043 /* BillsCockpitView.swift */; };
+		100000000000000000000143 /* SecurityCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000044 /* SecurityCenterView.swift */; };
+		100000000000000000000144 /* BrokerConnectorService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000045 /* BrokerConnectorService.swift */; };
+		100000000000000000000145 /* CorporateActionsEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000046 /* CorporateActionsEngine.swift */; };
+		100000000000000000000146 /* DeviceIntegrityCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000047 /* DeviceIntegrityCheck.swift */; };
+		100000000000000000000147 /* SensitiveClipboardGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000048 /* SensitiveClipboardGuard.swift */; };
+		100000000000000000000148 /* FamilyShareService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000049 /* FamilyShareService.swift */; };
+		100000000000000000000149 /* CorporateActionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000050 /* CorporateActionsView.swift */; };
+		100000000000000000000150 /* FamilyModeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000051 /* FamilyModeView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -63,6 +87,30 @@
 		100000000000000000000025 /* FinanceNewsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinanceNewsService.swift; sourceTree = "<group>"; };
 		100000000000000000000026 /* MarketPulseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketPulseView.swift; sourceTree = "<group>"; };
 		100000000000000000000027 /* MoneyLensTheme+Market.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MoneyLensTheme+Market.swift"; sourceTree = "<group>"; };
+		100000000000000000000028 /* AppLockManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLockManager.swift; sourceTree = "<group>"; };
+		100000000000000000000029 /* AppLockOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLockOverlay.swift; sourceTree = "<group>"; };
+		100000000000000000000030 /* QuickLogAppIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLogAppIntent.swift; sourceTree = "<group>"; };
+		100000000000000000000031 /* AICoachService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AICoachService.swift; sourceTree = "<group>"; };
+		100000000000000000000032 /* CASPortfolioParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CASPortfolioParser.swift; sourceTree = "<group>"; };
+		100000000000000000000033 /* CoachView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoachView.swift; sourceTree = "<group>"; };
+		100000000000000000000034 /* LocalLLMService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalLLMService.swift; sourceTree = "<group>"; };
+		100000000000000000000035 /* DedupeReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DedupeReviewView.swift; sourceTree = "<group>"; };
+		100000000000000000000036 /* UPILinkService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UPILinkService.swift; sourceTree = "<group>"; };
+		100000000000000000000037 /* PayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PayView.swift; sourceTree = "<group>"; };
+		100000000000000000000038 /* SecureStorageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureStorageService.swift; sourceTree = "<group>"; };
+		100000000000000000000039 /* NetWorthManagerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetWorthManagerView.swift; sourceTree = "<group>"; };
+		100000000000000000000040 /* PortfolioAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortfolioAnalyzer.swift; sourceTree = "<group>"; };
+		100000000000000000000041 /* ActionQueueService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionQueueService.swift; sourceTree = "<group>"; };
+		100000000000000000000042 /* PortfolioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortfolioView.swift; sourceTree = "<group>"; };
+		100000000000000000000043 /* BillsCockpitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BillsCockpitView.swift; sourceTree = "<group>"; };
+		100000000000000000000044 /* SecurityCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecurityCenterView.swift; sourceTree = "<group>"; };
+		100000000000000000000045 /* BrokerConnectorService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrokerConnectorService.swift; sourceTree = "<group>"; };
+		100000000000000000000046 /* CorporateActionsEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CorporateActionsEngine.swift; sourceTree = "<group>"; };
+		100000000000000000000047 /* DeviceIntegrityCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceIntegrityCheck.swift; sourceTree = "<group>"; };
+		100000000000000000000048 /* SensitiveClipboardGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensitiveClipboardGuard.swift; sourceTree = "<group>"; };
+		100000000000000000000049 /* FamilyShareService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyShareService.swift; sourceTree = "<group>"; };
+		100000000000000000000050 /* CorporateActionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CorporateActionsView.swift; sourceTree = "<group>"; };
+		100000000000000000000051 /* FamilyModeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyModeView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -109,6 +157,8 @@
 			children = (
 				100000000000000000000001 /* MoneyLensApp.swift */,
 				100000000000000000000021 /* AppState.swift */,
+				100000000000000000000028 /* AppLockManager.swift */,
+				100000000000000000000030 /* QuickLogAppIntent.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -123,6 +173,8 @@
 				100000000000000000000006 /* SampleData.swift */,
 				100000000000000000000017 /* ReceiptImportParser.swift */,
 				100000000000000000000023 /* MarketModels.swift */,
+				100000000000000000000040 /* PortfolioAnalyzer.swift */,
+				100000000000000000000046 /* CorporateActionsEngine.swift */,
 			);
 			path = Domain;
 			sourceTree = "<group>";
@@ -134,6 +186,16 @@
 				100000000000000000000008 /* AppFormatters.swift */,
 				100000000000000000000018 /* ReceiptTextRecognizer.swift */,
 				100000000000000000000022 /* SMSTransactionParser.swift */,
+				100000000000000000000031 /* AICoachService.swift */,
+				100000000000000000000034 /* LocalLLMService.swift */,
+				100000000000000000000032 /* CASPortfolioParser.swift */,
+				100000000000000000000036 /* UPILinkService.swift */,
+				100000000000000000000038 /* SecureStorageService.swift */,
+				100000000000000000000041 /* ActionQueueService.swift */,
+				100000000000000000000045 /* BrokerConnectorService.swift */,
+				100000000000000000000047 /* DeviceIntegrityCheck.swift */,
+				100000000000000000000048 /* SensitiveClipboardGuard.swift */,
+				100000000000000000000049 /* FamilyShareService.swift */,
 				100000000000000000000024 /* MarketDataService.swift */,
 				100000000000000000000025 /* FinanceNewsService.swift */,
 			);
@@ -145,6 +207,8 @@
 			children = (
 				100000000000000000000020 /* MoneyLensTheme.swift */,
 				100000000000000000000027 /* MoneyLensTheme+Market.swift */,
+				100000000000000000000029 /* AppLockOverlay.swift */,
+				100000000000000000000033 /* CoachView.swift */,
 				100000000000000000000009 /* ContentView.swift */,
 				100000000000000000000010 /* DashboardView.swift */,
 				100000000000000000000011 /* TransactionsView.swift */,
@@ -153,6 +217,14 @@
 				100000000000000000000013 /* InsightsView.swift */,
 				100000000000000000000026 /* MarketPulseView.swift */,
 				100000000000000000000014 /* SourcesView.swift */,
+				100000000000000000000035 /* DedupeReviewView.swift */,
+				100000000000000000000037 /* PayView.swift */,
+				100000000000000000000039 /* NetWorthManagerView.swift */,
+				100000000000000000000042 /* PortfolioView.swift */,
+				100000000000000000000043 /* BillsCockpitView.swift */,
+				100000000000000000000044 /* SecurityCenterView.swift */,
+				100000000000000000000050 /* CorporateActionsView.swift */,
+				100000000000000000000051 /* FamilyModeView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -236,6 +308,8 @@
 			files = (
 				100000000000000000000101 /* MoneyLensApp.swift in Sources */,
 				100000000000000000000120 /* AppState.swift in Sources */,
+				100000000000000000000127 /* AppLockManager.swift in Sources */,
+				100000000000000000000129 /* QuickLogAppIntent.swift in Sources */,
 				100000000000000000000102 /* SpendCategory.swift in Sources */,
 				100000000000000000000103 /* TransactionSource.swift in Sources */,
 				100000000000000000000104 /* SpendingModels.swift in Sources */,
@@ -247,10 +321,17 @@
 				100000000000000000000108 /* AppFormatters.swift in Sources */,
 				100000000000000000000117 /* ReceiptTextRecognizer.swift in Sources */,
 				100000000000000000000121 /* SMSTransactionParser.swift in Sources */,
+				100000000000000000000130 /* AICoachService.swift in Sources */,
+				100000000000000000000133 /* LocalLLMService.swift in Sources */,
+				100000000000000000000131 /* CASPortfolioParser.swift in Sources */,
+				100000000000000000000135 /* UPILinkService.swift in Sources */,
+				100000000000000000000137 /* SecureStorageService.swift in Sources */,
 				100000000000000000000123 /* MarketDataService.swift in Sources */,
 				100000000000000000000124 /* FinanceNewsService.swift in Sources */,
 				100000000000000000000119 /* MoneyLensTheme.swift in Sources */,
 				100000000000000000000126 /* MoneyLensTheme+Market.swift in Sources */,
+				100000000000000000000128 /* AppLockOverlay.swift in Sources */,
+				100000000000000000000132 /* CoachView.swift in Sources */,
 				100000000000000000000109 /* ContentView.swift in Sources */,
 				100000000000000000000110 /* DashboardView.swift in Sources */,
 				100000000000000000000111 /* TransactionsView.swift in Sources */,
@@ -259,6 +340,21 @@
 				100000000000000000000113 /* InsightsView.swift in Sources */,
 				100000000000000000000125 /* MarketPulseView.swift in Sources */,
 				100000000000000000000114 /* SourcesView.swift in Sources */,
+				100000000000000000000134 /* DedupeReviewView.swift in Sources */,
+				100000000000000000000136 /* PayView.swift in Sources */,
+				100000000000000000000138 /* NetWorthManagerView.swift in Sources */,
+				100000000000000000000139 /* PortfolioAnalyzer.swift in Sources */,
+				100000000000000000000140 /* ActionQueueService.swift in Sources */,
+				100000000000000000000141 /* PortfolioView.swift in Sources */,
+				100000000000000000000142 /* BillsCockpitView.swift in Sources */,
+				100000000000000000000143 /* SecurityCenterView.swift in Sources */,
+				100000000000000000000144 /* BrokerConnectorService.swift in Sources */,
+				100000000000000000000145 /* CorporateActionsEngine.swift in Sources */,
+				100000000000000000000146 /* DeviceIntegrityCheck.swift in Sources */,
+				100000000000000000000147 /* SensitiveClipboardGuard.swift in Sources */,
+				100000000000000000000148 /* FamilyShareService.swift in Sources */,
+				100000000000000000000149 /* CorporateActionsView.swift in Sources */,
+				100000000000000000000150 /* FamilyModeView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

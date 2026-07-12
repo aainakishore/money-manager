@@ -1,6 +1,24 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SourcesView: View {
+    @EnvironmentObject private var store: SpendingStore
+
+    @State private var casText = ""
+    @State private var casHoldings: [CASHolding] = []
+    @State private var casStatus = "Paste CAS text, then tap Parse CAS."
+    @State private var exportJSONURL: URL?
+    @State private var exportCSVURL: URL?
+    @State private var backupURL: URL?
+    @State private var backupPassphrase = ""
+    @State private var backupStatus = ""
+    @State private var showRestorePicker = false
+    @State private var pendingRestoreData: Data?
+    @State private var pendingRestorePreview: BackupPreview?
+    @State private var showRestorePreview = false
+
+    private let casParser = CASPortfolioParser()
+
     private let sources: [SourcePermission] = [
         SourcePermission(name: "Receipt email", symbol: "envelope.fill", status: "Ready for Gmail/IMAP connector", enabled: true),
         SourcePermission(name: "Share sheet imports", symbol: "square.and.arrow.down.fill", status: "Best path for Amazon, Swiggy, Blinkit", enabled: true),
@@ -41,9 +59,280 @@ struct SourcesView: View {
                 } footer: {
                     Text("MoneyLens should ask for narrow permissions and explain exactly what each source contributes. Direct access to private data inside another installed app is not available on iOS.")
                 }
+
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Account Aggregator (AA)", systemImage: "building.columns.fill")
+                            .font(.headline)
+                        Text("RBI-approved open banking path for HDFC, SBI, ICICI, Axis and other FIPs.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("Status: Pre-integration. FIU onboarding with Sahamati and partner setup required before live consent-based pull.")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Link("Sahamati onboarding reference", destination: URL(string: "https://sahamati.org.in")!)
+                            .font(.caption)
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("Bank integrations")
+                }
+
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Siri Shortcut", systemImage: "waveform.and.mic")
+                            .font(.headline)
+                        Text("Example: \"Hey Siri, log 200 at Zepto\" using App Intents.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Home screen widget", systemImage: "square.grid.2x2.fill")
+                            .font(.headline)
+                        Text("WidgetKit implementation requires adding a Widget Extension target in Xcode. Data model support is ready in app.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("Automation")
+                }
+
+                Section {
+                    TextEditor(text: $casText)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(minHeight: 110)
+
+                    Button("Parse CAS") {
+                        casHoldings = casParser.parse(casText)
+                        casStatus = casHoldings.isEmpty
+                            ? "No holdings recognised. Try copying a detailed CAS table row format."
+                            : "Parsed \(casHoldings.count) holdings."
+                    }
+
+                    Text(casStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    ForEach(casHoldings.prefix(8)) { holding in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(holding.schemeName)
+                                .font(.subheadline.weight(.semibold))
+                            Text("Folio: \(holding.folio)  Units: \(holding.units)  Value: \(AppFormatters.currency(holding.value))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 3)
+                    }
+                } header: {
+                    Text("CAS portfolio import")
+                } footer: {
+                    Text("Parser currently supports pasted text rows from CAMS/KFintech CAS statements. PDF direct parsing can be added next.")
+                }
+
+                Section {
+                    Button("Generate JSON export") {
+                        do {
+                            let data = try store.exportJSONData()
+                            exportJSONURL = try writeTempFile(name: "moneylens_export.json", data: data)
+                        } catch {
+                            backupStatus = "JSON export failed: \(error.localizedDescription)"
+                        }
+                    }
+
+                    if let exportJSONURL {
+                        ShareLink(item: exportJSONURL) {
+                            Label("Share JSON", systemImage: "square.and.arrow.up")
+                        }
+                    }
+
+                    Button("Generate CSV export") {
+                        let data = store.exportCSVData()
+                        do {
+                            exportCSVURL = try writeTempFile(name: "moneylens_export.csv", data: data)
+                        } catch {
+                            backupStatus = "CSV export failed: \(error.localizedDescription)"
+                        }
+                    }
+
+                    if let exportCSVURL {
+                        ShareLink(item: exportCSVURL) {
+                            Label("Share CSV", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                } header: {
+                    Text("Export pack")
+                }
+
+                Section {
+                    SecureField("Passphrase", text: $backupPassphrase)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                    Button("Create encrypted backup") {
+                        do {
+                            let data = try store.encryptedBackupData(passphrase: backupPassphrase)
+                            if let iCloudURL = try writeICloudBackupIfAvailable(data: data) {
+                                backupURL = iCloudURL
+                                backupStatus = "Encrypted backup saved to iCloud container."
+                            } else {
+                                backupURL = try writeTempFile(name: "moneylens_backup.enc", data: data)
+                                backupStatus = "iCloud unavailable. Backup generated locally for sharing."
+                            }
+                        } catch {
+                            backupStatus = "Backup failed: \(error.localizedDescription)"
+                        }
+                    }
+
+                    if let backupURL {
+                        ShareLink(item: backupURL) {
+                            Label("Share encrypted backup", systemImage: "lock.doc")
+                        }
+                    }
+
+                    Button("Restore encrypted backup") {
+                        showRestorePicker = true
+                    }
+
+                    if !backupStatus.isEmpty {
+                        Text(backupStatus)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Backup pack")
+                } footer: {
+                    Text("Use a strong passphrase. Without it, encrypted backup cannot be restored.")
+                }
             }
             .navigationTitle("Sources")
+            .sheet(isPresented: $showRestorePreview) {
+                restorePreviewSheet
+            }
+            .fileImporter(
+                isPresented: $showRestorePicker,
+                allowedContentTypes: [
+                    .data,
+                    UTType(filenameExtension: "enc") ?? .data,
+                    .json
+                ]
+            ) { result in
+                switch result {
+                case .success(let url):
+                    do {
+                        let didAccess = url.startAccessingSecurityScopedResource()
+                        defer {
+                            if didAccess { url.stopAccessingSecurityScopedResource() }
+                        }
+                        let data = try Data(contentsOf: url)
+                        let preview = try store.previewEncryptedBackupData(data, passphrase: backupPassphrase)
+                        pendingRestoreData = data
+                        pendingRestorePreview = preview
+                        showRestorePreview = true
+                    } catch {
+                        backupStatus = "Restore failed: \(error.localizedDescription)"
+                    }
+                case .failure(let error):
+                    backupStatus = "Restore cancelled: \(error.localizedDescription)"
+                }
+            }
         }
+    }
+
+    private var restorePreviewSheet: some View {
+        NavigationStack {
+            List {
+                Section("Backup preview") {
+                    if let preview = pendingRestorePreview {
+                        Label("Transactions: \(preview.transactionCount)", systemImage: "tray.full")
+
+                        if let start = preview.dateRangeStart, let end = preview.dateRangeEnd {
+                            Label(
+                                "Range: \(AppFormatters.shortDate.string(from: start)) to \(AppFormatters.shortDate.string(from: end))",
+                                systemImage: "calendar"
+                            )
+                        }
+
+                        if !preview.topSources.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Top sources")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                ForEach(preview.topSources, id: \.self) { source in
+                                    Text("- \(source)")
+                                        .font(.caption)
+                                }
+                            }
+                        }
+                    } else {
+                        Text("No preview data available.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Section("Apply restore") {
+                    Button("Merge with existing data") {
+                        applyRestore(merge: true)
+                    }
+                    .foregroundStyle(MoneyLensTheme.teal)
+
+                    Button("Replace current data") {
+                        applyRestore(merge: false)
+                    }
+                    .foregroundStyle(MoneyLensTheme.red)
+                }
+            }
+            .navigationTitle("Confirm Restore")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        pendingRestoreData = nil
+                        pendingRestorePreview = nil
+                        showRestorePreview = false
+                    }
+                }
+            }
+        }
+    }
+
+    private func applyRestore(merge: Bool) {
+        guard let data = pendingRestoreData else {
+            backupStatus = "Restore failed: missing backup payload."
+            showRestorePreview = false
+            return
+        }
+
+        do {
+            try store.restoreFromEncryptedBackupData(data, passphrase: backupPassphrase, merge: merge)
+            backupStatus = merge
+                ? "Backup restored and merged successfully."
+                : "Backup restored and replaced current transactions."
+        } catch {
+            backupStatus = "Restore failed: \(error.localizedDescription)"
+        }
+
+        pendingRestoreData = nil
+        pendingRestorePreview = nil
+        showRestorePreview = false
+    }
+
+    private func writeTempFile(name: String, data: Data) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    private func writeICloudBackupIfAvailable(data: Data) throws -> URL? {
+        guard let ubiquity = FileManager.default.url(forUbiquityContainerIdentifier: nil) else {
+            return nil
+        }
+        let docs = ubiquity.appendingPathComponent("Documents", isDirectory: true)
+        try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+        let url = docs.appendingPathComponent("moneylens_backup.enc")
+        try data.write(to: url, options: .atomic)
+        return url
     }
 }
 

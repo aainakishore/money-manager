@@ -10,6 +10,7 @@ struct ImportView: View {
     @State private var statusMessage = "Paste order text or choose a screenshot."
     @State private var isReadingImage = false
     @State private var showDuplicateAlert = false
+    @State private var dedupeMatch: DedupeMatch?
     @State private var showCategoryReview = false
     @State private var uncertainItems: [LineItem] = []
     @State private var importedViaURL = false
@@ -42,6 +43,11 @@ struct ImportView: View {
                             },
                             onSave: { attemptSave(parsedTransaction) }
                         )
+
+                        ReceiptDiffCard(
+                            rawText: receiptText,
+                            parsedItems: parsedTransaction.items.map(\.name)
+                        )
                     }
 
                     Text(statusMessage)
@@ -68,7 +74,14 @@ struct ImportView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 if let tx = parsedTransaction {
-                    Text("You already have a \(tx.merchant) order for \(AppFormatters.currency(tx.amount)). Save this one too?")
+                    let base = "Potential overlap for \(tx.merchant) \(AppFormatters.currency(tx.amount))."
+                    if let dedupeMatch {
+                        let confidence = Int(dedupeMatch.score * 100)
+                        let reasons = dedupeMatch.reasons.joined(separator: ", ")
+                        Text("\(base) Match confidence \(confidence)% (\(reasons)). Save this one too?")
+                    } else {
+                        Text("\(base) Save this one too?")
+                    }
                 }
             }
             .sheet(isPresented: $showCategoryReview) {
@@ -205,7 +218,8 @@ struct ImportView: View {
     }
 
     private func attemptSave(_ transaction: SpendTransaction) {
-        if store.isDuplicate(transaction) {
+        dedupeMatch = store.bestDedupeMatch(for: transaction)
+        if let dedupeMatch, dedupeMatch.score >= 0.75 {
             showDuplicateAlert = true
         } else {
             commitSave(transaction)
@@ -277,6 +291,50 @@ private struct SMSSourceBanner: View {
                 .stroke(MoneyLensTheme.teal.opacity(0.25), lineWidth: 0.5)
         )
         .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+private struct ReceiptDiffCard: View {
+    var rawText: String
+    var parsedItems: [String]
+
+    private var unmatchedLines: [String] {
+        let itemTokens = parsedItems
+            .flatMap { $0.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted) }
+            .filter { $0.count >= 3 }
+
+        let lines = rawText
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.count >= 4 }
+
+        return lines.filter { line in
+            let lower = line.lowercased()
+            let isMeta = lower.contains("total") || lower.contains("paid") || lower.contains("invoice")
+            if isMeta { return false }
+            let matchesItem = itemTokens.contains { token in lower.contains(token) }
+            return !matchesItem
+        }
+    }
+
+    var body: some View {
+        if !unmatchedLines.isEmpty {
+            MoneyLensCard {
+                VStack(alignment: .leading, spacing: 6) {
+                    MoneyLensSectionLabel(title: "Receipt diff")
+                    Text("Lines not mapped to parsed items (review for misses):")
+                        .font(.system(size: 10))
+                        .foregroundStyle(MoneyLensTheme.mutedText)
+
+                    ForEach(unmatchedLines.prefix(4), id: \.self) { line in
+                        Text("- \(line)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(MoneyLensTheme.text)
+                            .lineLimit(2)
+                    }
+                }
+            }
+        }
     }
 }
 

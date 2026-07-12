@@ -14,6 +14,18 @@ iOS does not allow one app to directly read another app's private order/payment 
 
 The first version focuses on the data model, itemized transaction logging, category analytics, monthly charts, and price-increase insights.
 
+## Next Feature Wave
+
+Planned additions (prioritized) are documented in `MoneyLens_Future_Roadmap.md`, including:
+
+- Account Aggregator (AA) integration strategy for RBI-aligned open banking.
+- Offline/local AI spending coach and chat UX.
+- Siri/App Intents quick logging.
+- WidgetKit home screen widget.
+- CAS portfolio import (CAMS/KFintech PDFs).
+- Subscription audits, unusual spend alerts, merchant price history charts.
+- Month-over-month comparison and what-if savings calculator.
+
 ## Current Prototype
 
 - SwiftUI app shell under `MoneyLens/`.
@@ -21,6 +33,13 @@ The first version focuses on the data model, itemized transaction logging, categ
 - Unit tests under `Tests/MoneyLensCoreTests`.
 - Sample transactions for Swiggy, Blinkit, Amazon, CRED, and recurring purchases.
 - Import tab for pasted order text and screenshot OCR.
+- AI Coach tab with offline deterministic Q&A over local transactions.
+- Insights enhancements: unusual spend alerts, month-over-month deltas, what-if savings calculator.
+- Subscription audit cards for recurring-charge review.
+- Merchant 6-month trend chart in Insights.
+- Face ID / passcode app lock with in-app security toggle.
+- Siri App Intents quick log ("log amount at merchant").
+- CAS text parser scaffold for CAMS/KFintech portfolio rows.
 - Dark Fold-inspired interface based on `moneylens_app_mockup.html`: compact translucent cards, teal accents, category donut, merchant bars, and bottom navigation.
 
 ## Import Paths
@@ -63,3 +82,25 @@ swift run MoneyLensChecks
 ```
 
 Full iOS simulator builds require Xcode to be installed and selected with `xcode-select`.
+
+## Local Run + Deploy
+
+If needed, point command line tools to full Xcode first:
+
+```zsh
+sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+```
+
+Build for simulator:
+
+```zsh
+cd "/Users/eptr6dj/IdeaProjects/money-manager"
+xcodebuild -project "MoneyLens.xcodeproj" -scheme "MoneyLens" -destination 'generic/platform=iOS Simulator' build | cat
+```
+
+Open the URL import flow in a booted simulator:
+
+```zsh
+xcrun simctl openurl booted "moneylens://import?text=Rs.612%20debited%20to%20Swiggy"
+```
+

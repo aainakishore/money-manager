@@ -6,6 +6,7 @@ public enum TransactionSource: String, CaseIterable, Codable, Identifiable, Hash
     case screenshotOCR
     case bankFeed
     case paymentNotification
+    case upiDeepLink
     case manual
 
     public var id: String { rawValue }
@@ -17,6 +18,7 @@ public enum TransactionSource: String, CaseIterable, Codable, Identifiable, Hash
         case .screenshotOCR: "Screenshot OCR"
         case .bankFeed: "Bank feed"
         case .paymentNotification: "Payment notification"
+        case .upiDeepLink: "UPI deep link"
         case .manual: "Manual"
         }
     }

@@ -87,6 +87,20 @@ struct TransactionDetailView: View {
                         DetailLine(title: "Payment app", value: transaction.paymentApp ?? "Unknown")
                         DetailLine(title: "Import method", value: transaction.source.title)
                         DetailLine(title: "Confidence", value: "\(Int(transaction.confidence * 100))%")
+
+                        NavigationLink {
+                            MerchantInsightDetailView(merchant: transaction.merchant)
+                        } label: {
+                            HStack {
+                                Text("Merchant insights")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundStyle(MoneyLensTheme.teal)
+                        }
+                        .padding(.top, 2)
                     }
                 }
             }

@@ -164,3 +164,16 @@ These are directions to evaluate — none are committed:
 - Should duplicate detection use fuzzy matching or exact merchant+amount+date? (Current: exact)
 - At what point should we prompt for iCloud/cloud backup? (Currently: never — local only)
 - Should custom categories sync across devices? (Currently: no — localStorage only)
+
+---
+
+## Advanced roadmap (added)
+
+The next major feature batch is tracked in `MoneyLens_Future_Roadmap.md`:
+
+- **Account Aggregator (AA):** long-term compliant bank-data path, dependent on FIU onboarding with Sahamati.
+- **AI spending coach (offline-first):** natural-language Q&A over personal transaction history.
+- **Automation and visibility:** Siri/App Intents quick log, WidgetKit home widget.
+- **Higher-order insights:** subscription audit, unusual spend alerts, merchant price-history trends.
+- **Planning tools:** month-over-month category comparison and what-if savings projections.
+

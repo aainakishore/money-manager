@@ -3,8 +3,10 @@ import UIKit
 
 @main
 struct MoneyLensApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var store = SpendingStore()
     @StateObject private var appState = AppState()
+    @StateObject private var lockManager = AppLockManager()
 
     init() {
         UITabBar.appearance().isTranslucent = false
@@ -16,14 +18,37 @@ struct MoneyLensApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environmentObject(store)
-                .environmentObject(appState)
-                .preferredColorScheme(.dark)
-                .tint(MoneyLensTheme.teal)
-                .onOpenURL { url in
-                    handleIncomingURL(url)
+            ZStack {
+                ContentView()
+                    .environmentObject(store)
+                    .environmentObject(appState)
+                    .environmentObject(lockManager)
+                    .preferredColorScheme(.dark)
+                    .tint(MoneyLensTheme.teal)
+                    .onOpenURL { url in
+                        handleIncomingURL(url)
+                    }
+
+                if lockManager.isLocked {
+                    AppLockOverlay()
+                        .environmentObject(lockManager)
                 }
+            }
+            .task {
+                await lockManager.unlock()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                switch phase {
+                case .active:
+                    if lockManager.isLocked {
+                        Task { await lockManager.unlock() }
+                    }
+                case .background, .inactive:
+                    lockManager.lockIfNeeded()
+                @unknown default:
+                    break
+                }
+            }
         }
     }
 

@@ -35,6 +35,18 @@ struct ContentView: View {
                     Label("Markets", systemImage: "chart.line.uptrend.xyaxis")
                 }
                 .tag(4)
+
+            CoachView()
+                .tabItem {
+                    Label("Coach", systemImage: "message.fill")
+                }
+                .tag(5)
+
+            PayView()
+                .tabItem {
+                    Label("Pay", systemImage: "qrcode")
+                }
+                .tag(6)
         }
     }
 }
