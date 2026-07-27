@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 
 const root = path.join(process.cwd(), "dist");
-const port = Number(process.env.PORT ?? 4173);
+const basePort = Number(process.env.PORT ?? 4173);
 const host = process.env.HOST ?? "127.0.0.1";
 
 const types = {
@@ -16,8 +16,8 @@ const types = {
   ".webmanifest": "application/manifest+json; charset=utf-8"
 };
 
-createServer((request, response) => {
-  const url = new URL(request.url ?? "/", `http://localhost:${port}`);
+const server = createServer((request, response) => {
+  const url = new URL(request.url ?? "/", "http://localhost");
   let filePath = path.join(root, decodeURIComponent(url.pathname));
 
   if (!filePath.startsWith(root)) {
@@ -36,6 +36,33 @@ createServer((request, response) => {
     "cache-control": "no-store"
   });
   createReadStream(filePath).pipe(response);
-}).listen(port, host, () => {
-  console.log(`MoneyLens preview running at http://${host}:${port}`);
 });
+
+function listenWithFallback(startPort, attempts = 10) {
+  let port = startPort;
+  let remaining = attempts;
+  let started = false;
+
+  const tryListen = () => server.listen(port, host);
+
+  server.on("error", (error) => {
+    if (error.code === "EADDRINUSE" && remaining > 0) {
+      remaining -= 1;
+      port += 1;
+      console.warn(`Port in use, retrying preview on ${host}:${port}...`);
+      tryListen();
+      return;
+    }
+    throw error;
+  });
+
+  server.on("listening", () => {
+    if (started) return;
+    started = true;
+    console.log(`MoneyLens preview running at http://${host}:${port}`);
+  });
+
+  tryListen();
+}
+
+listenWithFallback(basePort);

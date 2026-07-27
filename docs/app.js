@@ -78,20 +78,55 @@ function colorForMerchant(name) {
 }
 
 // ─── PDF.js — client-side text extraction ────────────────────────────────────
-// Loads PDF.js dynamically from CDN on first use. No index.html change needed.
+// Loads PDF.js dynamically with local/CDN fallbacks on first use.
 let _pdfJSReady = false;
 
-async function ensurePDFJS() {
-  if (_pdfJSReady || window.pdfjsLib) { _pdfJSReady = true; return; }
-  await new Promise((res, rej) => {
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
     const s = Object.assign(document.createElement("script"), {
-      src: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
-      onload: res, onerror: rej
+      src,
+      onload: resolve,
+      onerror: reject
     });
     document.head.appendChild(s);
   });
-  window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+}
+
+async function ensurePDFJS() {
+  if (_pdfJSReady || window.pdfjsLib) { _pdfJSReady = true; return; }
+  const sources = [
+    {
+      script: "./vendor/pdf.min.js",
+      worker: "./vendor/pdf.worker.min.js"
+    },
+    {
+      script: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
+      worker: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"
+    },
+    {
+      script: "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js",
+      worker: "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js"
+    }
+  ];
+
+  let loaded = null;
+  for (const source of sources) {
+    try {
+      await loadScript(source.script);
+      if (window.pdfjsLib) {
+        loaded = source;
+        break;
+      }
+    } catch {
+      // Try the next source.
+    }
+  }
+
+  if (!loaded || !window.pdfjsLib) {
+    throw new Error("PDF.js failed to load from all configured sources");
+  }
+
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc = loaded.worker;
   _pdfJSReady = true;
 }
 
@@ -996,6 +1031,11 @@ function render() {
       </nav>
     </div></div>`;
   bindEvents();
+
+  const statusEl = document.querySelector("#importStatus");
+  if (statusEl && window.isSecureContext === false && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+    statusEl.textContent = "This app is running without HTTPS. Some browser features may fail on remote HTTP origins.";
+  }
 }
 
 // ─── Category review modal ────────────────────────────────────────────────────
@@ -1158,7 +1198,7 @@ function bindEvents() {
             : "PDF text extracted but no order total found. Check the text above and adjust if needed.";
       } catch (err) {
         console.error(err);
-        if (statusEl) statusEl.textContent = "PDF reading failed. Try copying the text manually.";
+        if (statusEl) statusEl.textContent = "PDF reading failed (network/CDN blocked). Try again on a stable connection or paste text manually.";
       }
       return;
     }

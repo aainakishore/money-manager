@@ -1,15 +1,28 @@
-import { cp, mkdir, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { createHash } from "node:crypto";
 
 const root = process.cwd();
 const webDir = path.join(root, "web");
 const outputs = ["dist", "docs"];
+
+const cacheInputs = ["app.js", "styles.css", "index.html", "manifest.webmanifest", "service-worker.js"];
+const hash = createHash("sha256");
+for (const file of cacheInputs) {
+  hash.update(await readFile(path.join(webDir, file), "utf8"));
+}
+const cacheName = `money-lens-${hash.digest("hex").slice(0, 12)}`;
 
 for (const output of outputs) {
   const target = path.join(root, output);
   await rm(target, { recursive: true, force: true });
   await mkdir(target, { recursive: true });
   await cp(webDir, target, { recursive: true });
+
+  // Stamp a deterministic cache key into the copied service worker to avoid manual bumps.
+  const swPath = path.join(target, "service-worker.js");
+  const sw = await readFile(swPath, "utf8");
+  await writeFile(swPath, sw.replace("__MONEYLENS_CACHE__", cacheName), "utf8");
 }
 
-console.log("Built MoneyLens PWA to dist/ and docs/");
+console.log(`Built MoneyLens PWA to dist/ and docs/ (cache: ${cacheName})`);

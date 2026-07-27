@@ -72,6 +72,15 @@ npm run preview
 # → http://127.0.0.1:4173
 ```
 
+If port `4173` is already in use, preview now auto-retries the next ports (`4174`, `4175`, ... ) and prints the selected URL.
+
+To clear stale preview servers:
+
+```bash
+lsof -nP -iTCP:4173 -sTCP:LISTEN
+kill <PID>
+```
+
 Open in a browser, test:
 - [ ] Dashboard donut is tappable → opens chart sheet
 - [ ] Import tab starts with empty textarea
@@ -94,18 +103,12 @@ GitHub Actions (`.github/workflows/deploy.yml`) deploys `docs/` to Pages automat
 
 ---
 
-## Step 7 — Bump service worker cache (important)
+## Step 7 — Service worker cache is auto-versioned
 
-After a significant JS change, old clients may serve a cached `app.js`. Open `docs/service-worker.js` (it will be generated from `web/service-worker.js` by the build) and increment the cache version:
+`npm run build` now stamps a content-hash cache name into `docs/service-worker.js` and `dist/service-worker.js`.
 
-```js
-// Find:
-const CACHE_NAME = "money-lens-v4";
-// Change to:
-const CACHE_NAME = "money-lens-v5";
-```
-
-Then rebuild and push again. Alternatively, run `npm run build && git add -A && git commit --amend --no-edit && git push -f origin main` to amend the previous commit.
+- You do **not** need to manually edit cache versions anymore.
+- Any change to key web assets (`app.js`, `styles.css`, `index.html`, `manifest.webmanifest`, `service-worker.js`) generates a new cache key automatically.
 
 ---
 
@@ -130,6 +133,33 @@ No iOS changes are included in this update. The iOS app and web app are independ
 3. Add `CategoryLearner.shared.learn()` in the review sheet confirmation handler
 4. Add `SpendingAnalyzer.priceIncreaseInsights()` call in `InsightsView`
 5. Add custom category persistence to `UserDefaults`
+
+---
+
+## Deployment blockers to check first
+
+Before a public release, verify these are resolved:
+
+- **External dependency:** PDF upload needs `cdnjs.cloudflare.com` reachable for first-time PDF parsing.
+- **Runtime constraint:** `crypto.randomUUID()` requires HTTPS (or localhost).
+- **iOS local environment:** full Xcode must be active (`xcodebuild` fails under Command Line Tools only).
+- **Planned-but-not-live:** AA live sync, broker production OAuth, and auto market-feed are still marked incomplete in roadmap docs.
+- **Widget target:** WidgetKit template exists, but Xcode widget target creation is still a manual one-time step.
+
+### Quick local verification
+
+```bash
+npm run build
+npm run preview
+swift run MoneyLensChecks
+```
+
+For iOS simulator builds, if `xcodebuild` reports CLT-only setup, switch developer dir first:
+
+```bash
+sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+xcodebuild -project "MoneyLens.xcodeproj" -scheme "MoneyLens" -destination 'generic/platform=iOS Simulator' build | cat
+```
 
 ---
 

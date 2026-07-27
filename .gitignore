@@ -6,3 +6,11 @@ DerivedData/
 xcuserdata/
 *.moved-aside
 *.xcscmblueprint
+
+# JetBrains IDE project files
+.idea/
+
+# graphify machine-local working state (paths/interpreter specific to this machine)
+graphify-out/.graphify_python
+graphify-out/.graphify_root
+
