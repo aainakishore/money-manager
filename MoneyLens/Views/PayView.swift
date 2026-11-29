@@ -75,6 +75,11 @@ struct PayView: View {
                                 PreviewLine(title: "Amount", value: parsed.amount.map(AppFormatters.currency) ?? "Not set")
                                 PreviewLine(title: "Note", value: parsed.note ?? "-")
 
+                                #if targetEnvironment(macCatalyst)
+                                Text("Launch UPI payments on your phone. Mac supports QR preview and recorded payment review.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                #else
                                 Button {
                                     payAndRecord(parsed)
                                 } label: {
@@ -84,9 +89,6 @@ struct PayView: View {
                                 }
                                 .buttonStyle(PrimaryMoneyLensButtonStyle())
                                 .padding(.top, 2)
-                                #if targetEnvironment(macCatalyst)
-                                .disabled(true)
-                                Text("Launch UPI payments on your phone. Mac supports QR preview and recorded payment review.").font(.caption).foregroundStyle(.secondary)
                                 #endif
                             }
                         }
