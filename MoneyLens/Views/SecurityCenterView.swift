@@ -125,14 +125,12 @@ struct SecurityCenterView: View {
                                 Text(provider.title)
                                     .font(.system(size: 12, weight: .semibold))
                                 Spacer()
-                                Button("Import holdings") {
-                                    Task { await store.importHoldingsFromBroker(provider: provider) }
-                                }
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(MoneyLensTheme.teal)
+                                Text("Not connected")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(MoneyLensTheme.mutedText)
                             }
                         }
-                        Text("Live connectors will replace mock data once API credentials are configured.")
+                        Text("Live broker import is unavailable. Existing holdings from earlier mock imports may be inaccurate; verify them against your broker and remove incorrect entries. Use manual or CAS import.")
                             .font(.system(size: 10))
                             .foregroundStyle(MoneyLensTheme.mutedText)
                     }

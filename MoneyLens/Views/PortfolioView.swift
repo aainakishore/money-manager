@@ -95,6 +95,8 @@ struct PortfolioView: View {
                                 }
                             }
 
+                            Text("Verify holdings against broker statements. Earlier versions could import demonstration holdings; no automatic deletion is performed.")
+                                .font(.caption).foregroundStyle(.orange)
                             if store.holdings.isEmpty {
                                 Text("No holdings yet. Add manually or via CAS parser.")
                                     .font(.system(size: 11))

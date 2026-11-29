@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: ['fix/native-expense-integrity']
+    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -12,4 +12,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift test
+      - run: swift run MoneyLensChecks
       - run: xcodebuild -project MoneyLens.xcodeproj -scheme MoneyLens -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

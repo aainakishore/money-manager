@@ -6,6 +6,9 @@ struct BackupPreview {
     var dateRangeStart: Date?
     var dateRangeEnd: Date?
     var topSources: [String]
+    var isLegacy: Bool
+    var newCount: Int
+    var existingIDCount: Int
 }
 
 /// Persistent spending store. Transactions are saved as JSON in the app's
@@ -885,6 +888,7 @@ final class SpendingStore: ObservableObject {
     }
 
     func exportJSONData() throws -> Data {
+        guard !transactionStorageBlocked else { throw PortableBackup.Failure.storage }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -909,31 +913,24 @@ final class SpendingStore: ObservableObject {
     }
 
     func encryptedBackupData(passphrase: String) throws -> Data {
-        let plaintext = try exportJSONData()
-        return xorData(plaintext, passphrase: passphrase)
+        guard !transactionStorageBlocked else { throw PortableBackup.Failure.storage }
+        return try PortableBackup.seal(exportJSONData(), passphrase: passphrase)
     }
 
-    func restoreFromEncryptedBackupData(_ data: Data, passphrase: String, merge: Bool) throws {
-        let restored = try decodeBackupTransactions(data, passphrase: passphrase)
-
-        if merge {
-            var merged = transactions
-            for tx in restored {
-                if let match = bestDedupeMatch(for: tx), match.score >= 0.85 {
-                    continue
-                }
-                merged.append(tx)
-            }
-            transactions = merged.sorted { $0.date > $1.date }
-        } else {
-            transactions = restored.sorted { $0.date > $1.date }
-        }
+    func restoreFromEncryptedBackupData(_ data: Data, passphrase: String, merge: Bool, allowLegacy: Bool = false) throws {
+        let restored = try decodeBackupTransactions(data, passphrase: passphrase, allowLegacy: allowLegacy)
+        let next = try merge
+            ? PortableBackup.merge(existing: transactions, incoming: restored)
+            : restored.sorted { $0.date > $1.date }
+        guard persistReviewedExpenses(next) else { throw PortableBackup.Failure.storage }
+        recordAudit(action: "Transaction backup restored", details: "\(restored.count) records; \(merge ? "merge" : "replace")")
     }
 
-    func previewEncryptedBackupData(_ data: Data, passphrase: String) throws -> BackupPreview {
-        let restored = try decodeBackupTransactions(data, passphrase: passphrase)
+    func previewEncryptedBackupData(_ data: Data, passphrase: String, allowLegacy: Bool = false) throws -> BackupPreview {
+        let restored = try decodeBackupTransactions(data, passphrase: passphrase, allowLegacy: allowLegacy)
         let ordered = restored.sorted { $0.date < $1.date }
-
+        let existingIDs = Set(transactions.map(\.id))
+        let overlap = restored.filter { existingIDs.contains($0.id) }.count
         let sourceMix = restored
             .reduce(into: [String: Int]()) { $0[$1.source.title, default: 0] += 1 }
             .sorted { $0.value > $1.value }
@@ -944,24 +941,15 @@ final class SpendingStore: ObservableObject {
             transactionCount: restored.count,
             dateRangeStart: ordered.first?.date,
             dateRangeEnd: ordered.last?.date,
-            topSources: sourceMix
+            topSources: sourceMix,
+            isLegacy: !PortableBackup.isVersion2(data),
+            newCount: restored.count - overlap,
+            existingIDCount: overlap
         )
     }
 
-    private func xorData(_ data: Data, passphrase: String) -> Data {
-        guard !passphrase.isEmpty else { return data }
-        let key = Array(passphrase.utf8)
-        let transformed = data.enumerated().map { index, byte in
-            byte ^ key[index % key.count]
-        }
-        return Data(transformed)
-    }
-
-    private func decodeBackupTransactions(_ data: Data, passphrase: String) throws -> [SpendTransaction] {
-        let decrypted = xorData(data, passphrase: passphrase)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode([SpendTransaction].self, from: decrypted)
+    private func decodeBackupTransactions(_ data: Data, passphrase: String, allowLegacy: Bool) throws -> [SpendTransaction] {
+        try PortableBackup.decodeTransactions(PortableBackup.open(data, passphrase: passphrase, allowLegacy: allowLegacy))
     }
 
     private func dedupePairKey(_ lhs: UUID, _ rhs: UUID) -> String {
