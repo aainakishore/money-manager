@@ -20,6 +20,8 @@ final class SpendingStore: ObservableObject {
 
     private var isApplyingPersistedExpense = false
     private var transactionStorageBlocked = false
+    private var syncLedger = SyncLedger()
+    @Published private(set) var transactionWriteError: String?
     private struct Personalization: Codable {
         var merchantIcons: [String: Data] = [:]
         var customSubcategories: [String: [String]] = [:]
@@ -230,8 +232,9 @@ final class SpendingStore: ObservableObject {
         self.analyzer = analyzer
         // Load existing transactions; a new installation starts empty.
         let loaded = Self.loadFromDisk()
-        self.transactions = (loaded ?? []).sorted { $0.date > $1.date }
-        // Never replace an existing unreadable encrypted file with sample data.
+        self.syncLedger = loaded ?? SyncLedger()
+        self.transactions = syncLedger.transactions
+        // Never replace an existing unreadable encrypted file.
         transactionStorageBlocked = loaded == nil && FileManager.default.fileExists(atPath: Self.dataURL.path)
 
         let loadedBudgets = Self.loadBudgetsFromDisk()
@@ -573,19 +576,48 @@ final class SpendingStore: ObservableObject {
     // MARK: - Mutations
 
     /// Write the whole next snapshot atomically before publishing changes.
+    private func persistLedger(_ ledger: SyncLedger) throws {
+        guard !transactionStorageBlocked else { throw PortableBackup.Failure.storage }
+        let encrypted = try SecureStorageService.encrypt(ledger.encoded())
+        try encrypted.write(to: Self.dataURL, options: .atomic)
+        syncLedger = ledger
+        isApplyingPersistedExpense = true
+        transactions = ledger.transactions
+        isApplyingPersistedExpense = false
+        transactionWriteError = nil
+    }
+
     private func persistReviewedExpenses(_ next: [SpendTransaction]) -> Bool {
-        guard !transactionStorageBlocked else { return false }
-        do {
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            let data = try encoder.encode(next)
-            let encrypted = try SecureStorageService.encrypt(data)
-            try encrypted.write(to: Self.dataURL, options: .atomic)
-            isApplyingPersistedExpense = true
-            transactions = next
-            isApplyingPersistedExpense = false
-            return true
-        } catch { return false }
+        do { try persistLedger(syncLedger.updating(next)); return true }
+        catch { transactionWriteError = error.localizedDescription; return false }
+    }
+
+    func exportSyncData(passphrase: String) throws -> Data {
+        guard !transactionStorageBlocked else { throw PortableBackup.Failure.storage }
+        // Persist migrated revision IDs before the first export.
+        try persistLedger(syncLedger)
+        return try PortableBackup.seal(syncLedger.encoded(), passphrase: passphrase)
+    }
+
+    func readSyncData(_ data: Data, passphrase: String) throws -> SyncLedger {
+        try SyncLedger.decode(PortableBackup.open(data, passphrase: passphrase))
+    }
+
+    func syncConflictDescriptions(_ incoming: SyncLedger) throws -> [String] {
+        let ids = try syncLedger.conflicts(with: incoming)
+        return ids.map { id in
+            let local = syncLedger.records.first { $0.id == id }?.transaction
+            let remote = incoming.records.first { $0.id == id }?.transaction
+            func label(_ tx: SpendTransaction?) -> String {
+                guard let tx else { return "Deleted" }
+                return "\(tx.merchant) · \(tx.amount) · \(tx.date.formatted(date: .abbreviated, time: .omitted))"
+            }
+            return "\(id.uuidString.prefix(8)): This device: \(label(local)) | File: \(label(remote))"
+        }
+    }
+
+    func applySync(_ incoming: SyncLedger, policy: SyncConflictPolicy) throws {
+        try persistLedger(syncLedger.merged(with: incoming, policy: policy))
     }
 
     func saveReviewedExpense(_ transaction: SpendTransaction, replacing: Bool = false) -> Bool {
@@ -608,12 +640,8 @@ final class SpendingStore: ObservableObject {
     }
 
     func add(_ transaction: SpendTransaction) {
-        transactions.insert(transaction, at: 0)
-        transactions.sort { $0.date > $1.date }
-        if transaction.source != .upiDeepLink {
-            reconcilePendingPayments(with: transaction)
-        }
-        // save() fires via @Published didSet
+        guard saveReviewedExpense(transaction) else { return }
+        // saveReviewedExpense also reconciles pending payments.
     }
 
     func registerPendingPayment(transactionID: UUID, upiRef: String?, payeeAddress: String?) {
@@ -750,11 +778,15 @@ final class SpendingStore: ObservableObject {
             category: keep.category,
             source: keep.source,
             items: keep.items.isEmpty ? drop.items : keep.items,
-            confidence: max(keep.confidence, drop.confidence)
+            confidence: max(keep.confidence, drop.confidence),
+            receipt: keep.receipt ?? drop.receipt,
+            subcategory: keep.subcategory
         )
 
-        transactions[keepIndex] = merged
-        transactions.removeAll { $0.id == drop.id }
+        var next = transactions
+        next[keepIndex] = merged
+        next.removeAll { $0.id == drop.id }
+        guard persistReviewedExpenses(next) else { return }
         ignoredDedupePairs.insert(dedupePairKey(candidate.id, existing.id))
     }
 
@@ -769,14 +801,13 @@ final class SpendingStore: ObservableObject {
     // MARK: - Disk I/O
 
     private func save() {
-        guard !transactionStorageBlocked else { return }
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = .prettyPrinted
-        guard let data = try? encoder.encode(transactions),
-              let encrypted = try? SecureStorageService.encrypt(data) else { return }
-        // .atomic write prevents corruption if the app is killed mid-save
-        try? encrypted.write(to: Self.dataURL, options: .atomic)
+        // Legacy mutation callers still pass through the same atomic ledger writer.
+        let next = transactions
+        if !persistReviewedExpenses(next) {
+            isApplyingPersistedExpense = true
+            transactions = syncLedger.transactions
+            isApplyingPersistedExpense = false
+        }
     }
 
     private func saveBudgets() {
@@ -854,14 +885,12 @@ final class SpendingStore: ObservableObject {
         try? encrypted.write(to: Self.corporateActionsURL, options: .atomic)
     }
 
-    private static func loadFromDisk() -> [SpendTransaction]? {
-        let url = dataURL
-        guard FileManager.default.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url) else { return nil }
-        guard let decrypted = try? SecureStorageService.decryptIfNeeded(data) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode([SpendTransaction].self, from: decrypted)
+    private static func loadFromDisk() -> SyncLedger? {
+        guard let data = try? Data(contentsOf: dataURL),
+              let decrypted = try? SecureStorageService.decryptIfNeeded(data) else { return nil }
+        if let ledger = try? SyncLedger.decode(decrypted) { return ledger }
+        guard let rows = try? PortableBackup.decodeTransactions(decrypted) else { return nil }
+        return try? SyncLedger.bootstrap(rows).validated()
     }
 
     private static func loadBudgetsFromDisk() -> [SpendCategory: Decimal]? {
@@ -984,7 +1013,7 @@ final class SpendingStore: ObservableObject {
     func restoreFromEncryptedBackupData(_ data: Data, passphrase: String, merge: Bool, allowLegacy: Bool = false) throws {
         let restored = try decodeBackupTransactions(data, passphrase: passphrase, allowLegacy: allowLegacy)
         let next = try merge
-            ? PortableBackup.merge(existing: transactions, incoming: restored)
+            ? PortableBackup.merge(existing: transactions, incoming: restored.filter { row in !syncLedger.records.contains { $0.id == row.id && $0.transaction == nil } })
             : restored.sorted { $0.date > $1.date }
         guard persistReviewedExpenses(next) else { throw PortableBackup.Failure.storage }
         recordAudit(action: "Transaction backup restored", details: "\(restored.count) records; \(merge ? "merge" : "replace")")
