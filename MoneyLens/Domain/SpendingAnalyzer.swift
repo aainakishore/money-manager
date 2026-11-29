@@ -44,6 +44,27 @@ public struct SpendingAnalyzer {
             .sorted { $0.amount > $1.amount }
     }
 
+    public func subcategoryBreakdown(for transactions: [SpendTransaction], containing date: Date = Date()) -> [SubcategorySpend] {
+        var totals: [String: SubcategorySpend] = [:]
+        func add(_ category: SpendCategory, _ sub: String?, _ amount: Decimal) {
+            let label = sub ?? "Unspecified"
+            let key = category.rawValue + "|" + label
+            if totals[key] == nil { totals[key] = SubcategorySpend(category: category, subcategory: label, amount: 0) }
+            totals[key]?.amount += amount
+        }
+        for transaction in transactions where calendar.isDate(transaction.date, equalTo: date, toGranularity: .month) {
+            let items = transaction.items.filter { $0.total > 0 }
+            let subtotal = items.reduce(Decimal.zero) { $0 + $1.total }
+            if items.isEmpty || subtotal > transaction.amount {
+                add(transaction.category, transaction.subcategory, transaction.amount)
+            } else {
+                for item in items { add(item.category, item.subcategory, item.total) }
+                if transaction.amount > subtotal { add(transaction.category, transaction.subcategory, transaction.amount - subtotal) }
+            }
+        }
+        return totals.values.sorted { $0.amount > $1.amount }
+    }
+
     public func merchantBreakdown(
         for transactions: [SpendTransaction],
         containing date: Date = Date()
@@ -86,6 +107,7 @@ public struct SpendingAnalyzer {
                     default: unit = "pc"
                     }
                 }
+                if let alias = item.productAlias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty { name = alias }
                 let normalized = name.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
                 guard !normalized.isEmpty else { continue }
                 let key = "\(normalized)|\(unit)"

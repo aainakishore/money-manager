@@ -31,6 +31,18 @@ const BUILTIN_CATEGORIES = [
   { id: "Other",         name: "Other",          emoji: "📦", color: "#94A3B8" },
 ];
 
+const INDIA_TAXONOMY = [{"id":"Groceries","name":"Groceries & staples","emoji":"🛒","subs":["Fresh fruits","Leafy greens","Vegetables","Potatoes & roots","Rice & millets","Atta & flour","Dal & pulses","Dry beans & legumes","Milk","Curd & yogurt","Paneer & cheese","Eggs","Chicken","Mutton & meat","Fish & seafood","Cooking oil & ghee","Spices & masala","Salt & sugar","Dry fruits & nuts","Seeds","Tea & coffee supplies","Bread & bakery","Breakfast cereals","Snacks & namkeen","Pickles & chutneys","Papad & fryums","Sauces & condiments","Frozen food","Ready-to-cook","Beverages & juices","Water & packaged drinks","Organic produce","Sweets & mithai","Kirana supplies"]},{"id":"Food","name":"Food, dining & delivery","emoji":"🍽️","subs":["Swiggy orders","Zomato orders","Restaurant meals","Dhaba & highway food","Street food & chaat","South Indian breakfast","North Indian meals","Thali & mess","Tiffin service","Office canteen","Cafe & coffee","Bakery & desserts","Pizza & burgers","Biryani & pulao","Momos & rolls","Ice cream","Buffet","Takeaway","Delivery fees","Food court","Celebration meals"]},{"id":"Shopping","name":"General shopping","emoji":"🛍️","subs":["Amazon orders","Flipkart orders","Meesho orders","Department store","Local market","Bags & wallets","Watches","Accessories","Gifts & novelty","Stationery","Kitchen gadgets","Storage organisers","Home decor","Craft supplies","Imported goods","Online marketplace","Miscellaneous shopping"]},{"id":"Beauty","name":"Beauty & personal care","emoji":"💄","subs":["Face cleanser","Moisturiser","Sunscreen","Serums & actives","Toner & essence","Face masks","Makeup","Lip care","Hair shampoo","Conditioner","Hair oil","Hair treatments","Body wash & soap","Deodorant & perfume","Oral care","Menstrual care","Hair removal","Salon & haircut","Spa & massage","Nail care","Beauty devices","Personal hygiene"]},{"id":"Supplements","name":"Nutrition & supplements","emoji":"💊","subs":["Whey & plant protein","Creatine","Vitamins","Minerals","Omega 3","Probiotics","Collagen","Electrolytes","Ayurvedic supplements","Sports nutrition","Nutrition bars","Fiber supplements","Medical nutrition"]},{"id":"Clothing","name":"Clothing & footwear","emoji":"👕","subs":["Sarees","Salwar suits","Kurtas & kurtis","Lehengas","Ethnic wear","Western tops","T-shirts","Jeans & trousers","Dresses","Formal wear","Activewear","Innerwear","Sleepwear","Winterwear","Rainwear","Shoes & sneakers","Sandals & slippers","Tailoring & alterations","Fabric & dress material","School uniforms","Laundry & dry cleaning"]},{"id":"Bills","name":"Utilities & bills","emoji":"🧾","subs":["Electricity","Piped gas","LPG cylinder","Water bill","Internet & broadband","Mobile prepaid","Mobile postpaid","DTH & cable","Municipal charges","Society maintenance","Waste collection","Generator charges","Credit card bill","EMI payment","Late fees","Utility recharge"]},{"id":"Transport","name":"Transport & commuting","emoji":"🚗","subs":["Petrol","Diesel","CNG","EV charging","Ola & Uber","Rapido","Auto rickshaw","Local bus","BEST & city buses","Metro","Local train","Shared taxi","Office commute","FASTag & toll","Parking","Car rental","Bike rental","Cycle rental","Driver charges","Traffic challan"]},{"id":"Subscriptions","name":"Subscriptions & memberships","emoji":"📺","subs":["Netflix","Prime Video","JioHotstar","SonyLIV","ZEE5","Spotify & music","YouTube Premium","Cloud storage","AI subscriptions","Software licences","News subscriptions","Gaming subscriptions","Shopping memberships","Professional memberships","App subscriptions"]},{"id":"Electronics","name":"Electronics & technology","emoji":"📱","subs":["Mobile phones","Laptop & Mac","Desktop PC","Tablet","Smartwatch","Earbuds & headphones","Chargers & cables","Power banks","Storage drives","Monitor","Keyboard & mouse","Networking","Camera & accessories","TV & audio","Computer repair","Mobile repair","Electronics warranty"]},{"id":"Travel","name":"Travel & holidays","emoji":"✈️","subs":["Domestic flights","International flights","IRCTC train tickets","Tatkal booking","Intercity bus","Hotels","Homestays","Resorts","Travel packages","Visa fees","Passport fees","Travel insurance","Sightseeing","Airport transfers","Luggage","Travel SIM","Foreign exchange","Pilgrimage travel"]},{"id":"Entertainment","name":"Entertainment & hobbies","emoji":"🎬","subs":["Cinema & multiplex","OTT rentals","Concerts","Comedy shows","Theatre","Sports tickets","Amusement parks","Museum & galleries","Gaming","Board games","Books & comics","Music instruments","Art supplies","Photography","Hobby classes","Events & festivals"]},{"id":"Medical","name":"Healthcare & pharmacy","emoji":"🏥","subs":["Doctor consultation","Specialist consultation","Dental","Eye care & glasses","Medicines & pharmacy","Diagnostic tests","Blood tests","Imaging","Hospital admission","Surgery","Physiotherapy","Mental healthcare","Vaccinations","Menstrual healthcare","Pregnancy & maternity","Medical devices","Ambulance","Health checkup","Ayurveda & homeopathy"]},{"id":"Education","name":"Education & career","emoji":"📚","subs":["School fees","College fees","Tuition & coaching","JEE & NEET coaching","UPSC & competitive exams","Exam fees","Online courses","Certifications","Textbooks","Study material","Library fees","School transport","Coding courses","Interview preparation","Conference fees","Workshops","Professional training","Hostel fees"]},{"id":"Fitness","name":"Fitness & sports","emoji":"🏋️","subs":["Gym membership","Personal trainer","Yoga","Pilates","Swimming","Badminton","Cricket","Football","Tennis","Running events","Fitness equipment","Sports shoes","Sportswear","Sports coaching","Physio recovery"]},{"id":"Housing","name":"Housing & property","emoji":"🏠","subs":["Monthly rent","Security deposit","Brokerage","Home loan EMI","Property registration","Stamp duty","Property tax","PG accommodation","Flat sharing","Moving & packers","Interior renovation","Painting","Plumbing","Electrical repairs","Pest control","Carpentry","Appliance repairs","Home maintenance"]},{"id":"Household","name":"Household & home essentials","emoji":"🧹","subs":["Laundry detergent","Dishwashing","Floor cleaner","Toilet cleaner","Cleaning tools","Tissues & paper","Garbage bags","Water purifier","Cookware","Kitchen utensils","Bedsheets & towels","Furniture","Mattress","Curtains","Home appliances","Light bulbs","Batteries","Mosquito repellent","Gardening","Household consumables"]},{"id":"Domestic Help","name":"Domestic help & services","emoji":"🧺","subs":["Maid salary","Cook salary","Driver salary","Nanny salary","Housekeeping","Gardener","Security guard","Ironing service","Laundry service","Deep cleaning","Home salon","Appliance servicing","Delivery tips"]},{"id":"Vehicle","name":"Vehicle ownership","emoji":"🛵","subs":["Two-wheeler purchase","Car purchase","Vehicle EMI","Vehicle insurance","Servicing","Tyres","Battery","Engine oil","Spare parts","Car wash","PUC certificate","Road tax","Registration","Accessories","Dashcam","Roadside assistance"]},{"id":"Insurance","name":"Insurance & protection","emoji":"🛡️","subs":["Health insurance","Term life insurance","Life insurance","Motor insurance","Home insurance","Travel insurance","Personal accident insurance","Premium top-up","Insurance renewal"]},{"id":"Taxes","name":"Taxes & government","emoji":"🏛️","subs":["Income tax","Advance tax","TDS adjustments","GST payment","Professional tax","Municipal tax","ITR filing fees","CA fees","PAN services","Aadhaar services","RTO fees","Government application fees","Court fees","Legal documentation"]},{"id":"Finance","name":"Banking & financial charges","emoji":"₹","subs":["Bank fees","ATM fees","Credit card annual fee","Card interest","Loan interest","Personal loan EMI","Education loan EMI","BNPL instalments","Processing fee","Penalty & bounce fee","Forex markup","Demat charges","Brokerage charges","UPI merchant fees","Cash withdrawal review"]},{"id":"Family","name":"Family & dependants","emoji":"👪","subs":["Parents support","Sibling support","Child allowance","Childcare","Daycare","Baby food","Diapers","Baby clothes","School supplies","Elder care","Family medical support","Domestic remittance","Family celebrations","Family shared expenses"]},{"id":"Pets","name":"Pets & animals","emoji":"🐾","subs":["Pet food","Vet consultation","Vaccines","Pet medicine","Grooming","Pet accessories","Boarding","Training","Litter & hygiene","Animal rescue support"]},{"id":"Festivals","name":"Festivals & religious","emoji":"🪔","subs":["Diwali","Holi","Ganesh Chaturthi","Navratri & Dussehra","Durga Puja","Onam","Pongal & Makar Sankranti","Ugadi & Gudi Padwa","Raksha Bandhan","Eid","Christmas","Baisakhi","Janmashtami","Puja samagri","Temple offerings","Prasad","Pandit & rituals","Festive decorations","Fireworks","Religious donations"]},{"id":"Gifts","name":"Gifts & occasions","emoji":"🎁","subs":["Birthday gifts","Wedding gifts","Shagun & envelopes","Anniversary gifts","Housewarming","Baby shower","Return gifts","Corporate gifts","Flowers","Greeting cards","Gift wrapping","Wedding expenses","Engagement","Party decorations","Catering","Event photography"]},{"id":"Charity","name":"Charity & community","emoji":"🤝","subs":["NGO donation","Temple donation","Zakat & sadaqah","Gurudwara seva","Crowdfunding","Animal welfare","Disaster relief","Education sponsorship","Community contribution","Blood donation camp"]},{"id":"Work","name":"Work & business","emoji":"💼","subs":["Office meals","Work travel","Work equipment","Coworking","Professional software","Domain & hosting","Office stationery","Courier","Business registration","Accounting services","Client meetings","Freelance expenses","Reimbursable expenses","Uniform & workwear"]},{"id":"Jewellery","name":"Jewellery & valuables","emoji":"💍","subs":["Gold jewellery","Silver jewellery","Diamond jewellery","Imitation jewellery","Gold coins","Silver coins","Making charges","Jewellery repairs","Locker rent"]},{"id":"Digital Services","name":"Digital & communications","emoji":"🌐","subs":["Mobile apps","App Store purchases","Google Play purchases","Domain renewals","Web hosting","VPN","Password manager","Online storage","Digital downloads","Printing & scanning","Cyber cafe","Courier & postage"]},{"id":"Agriculture","name":"Garden, farm & rural","emoji":"🌱","subs":["Seeds & saplings","Soil & compost","Fertiliser","Garden tools","Nursery plants","Watering equipment","Farm supplies","Livestock feed","Farm labour","Irrigation"]},{"id":"Services","name":"Professional & personal services","emoji":"🛠️","subs":["Legal consultation","CA consultation","Document notarisation","Photocopies","Passport photos","Locksmith","Shoe repair","Watch repair","Courier services","Local repair shop","Service tips"]},{"id":"Other","name":"Other & needs review","emoji":"📦","subs":["Unclassified purchase","Cash expense","Unidentified merchant","Unknown payment","Refund review","Reimbursement review","Transfer review","One-off expense"]}];
+const INDIA_KEYWORDS = [["Medical","Medicines & pharmacy",["pharmacy","chemist","apollo pharmacy","tata 1mg","netmeds","medplus"]],["Medical","Diagnostic tests",["diagnostic","pathology","thyrocare","healthians"]],["Medical","Doctor consultation",["doctor consultation","doctor fees","clinic consultation"]],["Medical","Dental",["dentist","dental clinic"]],["Education","JEE & NEET coaching",["jee coaching","neet coaching"]],["Education","UPSC & competitive exams",["upsc","ssc exam","bank exam"]],["Education","Exam fees",["exam fee","exam fees"]],["Education","Online courses",["udemy","coursera","unacademy","online course"]],["Education","School fees",["school fee","school fees"]],["Bills","Electricity",["electricity","mseb","msedcl","bescom","tata power","adani electricity"]],["Bills","LPG cylinder",["lpg cylinder","indane","bharat gas","hp gas"]],["Bills","Mobile prepaid",["prepaid recharge","jio recharge","airtel recharge","vi recharge"]],["Bills","Internet & broadband",["broadband","jiofiber","airtel xstream"]],["Bills","Society maintenance",["society maintenance","maintenance society"]],["Housing","Monthly rent",["house rent","flat rent","monthly rent","rent"]],["Housing","Security deposit",["security deposit"]],["Housing","Home loan EMI",["home loan emi"]],["Transport","FASTag & toll",["fastag","toll plaza","toll"]],["Transport","Auto rickshaw",["auto rickshaw","autorickshaw"]],["Transport","Rapido",["rapido"]],["Transport","Ola & Uber",["ola cab","uber","ola ride"]],["Transport","Metro",["metro ticket","metro card"]],["Transport","Petrol",["petrol"]],["Transport","Diesel",["diesel"]],["Transport","CNG",["cng"]],["Travel","IRCTC train tickets",["irctc","railway ticket","train ticket"]],["Travel","Tatkal booking",["tatkal"]],["Travel","Domestic flights",["indigo flight","air india flight","flight ticket"]],["Travel","Hotels",["hotel booking","hotel stay","oyo room"]],["Vehicle","PUC certificate",["puc certificate","pollution certificate"]],["Vehicle","Servicing",["car service","bike service","vehicle service"]],["Insurance","Health insurance",["health insurance","mediclaim"]],["Insurance","Term life insurance",["term insurance","term life"]],["Taxes","Income tax",["income tax","advance tax"]],["Taxes","ITR filing fees",["itr filing","income tax return"]],["Finance","Credit card annual fee",["credit card annual fee","card annual fee"]],["Finance","Demat charges",["demat charges","demat fee"]],["Finance","Personal loan EMI",["personal loan emi"]],["Domestic Help","Maid salary",["maid salary","maid payment","house help"]],["Domestic Help","Cook salary",["cook salary","cook payment"]],["Domestic Help","Driver salary",["driver salary"]],["Household","Laundry detergent",["laundry detergent","washing powder","surf excel","ariel detergent"]],["Household","Dishwashing",["dishwash","dishwashing","vim bar"]],["Household","Floor cleaner",["floor cleaner","lizol"]],["Household","Water purifier",["water purifier","aquaguard"]],["Festivals","Ganesh Chaturthi",["ganesh chaturthi","ganpati"]],["Festivals","Puja samagri",["puja samagri","pooja samagri","agarbatti","incense sticks","camphor"]],["Festivals","Diwali",["diwali","deepavali"]],["Festivals","Raksha Bandhan",["rakhi","raksha bandhan"]],["Gifts","Shagun & envelopes",["shagun","sagan envelope"]],["Gifts","Wedding gifts",["wedding gift"]],["Charity","NGO donation",["ngo donation","charity donation"]],["Pets","Pet food",["pet food","dog food","cat food","pedigree dog"]],["Family","Diapers",["diaper","diapers","pampers"]],["Family","Baby food",["baby food","cerelac"]],["Fitness","Gym membership",["gym membership","gym fees","cult fit"]],["Fitness","Personal trainer",["personal trainer"]],["Electronics","Mobile phones",["mobile phone","iphone","smartphone"]],["Electronics","Laptop & Mac",["macbook","laptop"]],["Electronics","Chargers & cables",["phone charger","usb cable","charging cable"]],["Subscriptions","AI subscriptions",["chatgpt plus","claude pro","gemini advanced"]],["Digital Services","Domain renewals",["domain renewal","domain registration"]],["Work","Coworking",["coworking"]],["Jewellery","Gold jewellery",["gold jewellery","gold necklace","gold ring"]],["Clothing","Sarees",["saree","sari"]],["Clothing","Kurtas & kurtis",["kurta","kurti"]],["Clothing","Lehengas",["lehenga"]],["Clothing","Tailoring & alterations",["tailor","alteration"]],["Beauty","Menstrual care",["sanitary pad","tampon","menstrual cup"]],["Beauty","Sunscreen",["sunscreen","sunblock"]],["Beauty","Serums & actives",["face serum","vitamin c serum","niacinamide serum"]],["Supplements","Whey & plant protein",["whey protein","plant protein","protein powder"]],["Supplements","Creatine",["creatine"]],["Groceries","Fresh fruits",["persimmon","amarphal","avocado","mango","banana","papaya","guava","pomegranate","chikoo","sitaphal","jamun","litchi","orange","watermelon"]],["Groceries","Leafy greens",["palak","methi leaves","spinach","amaranth leaves"]],["Groceries","Vegetables",["lauki","bhindi","okra","tinda","karela","brinjal","baingan","sahjan","drumstick","broccoli","capsicum","cabbage"]],["Groceries","Rice & millets",["basmati rice","sona masoori","black rice","ragi","jowar","bajra","rice"]],["Groceries","Atta & flour",["atta","besan","maida","sooji","rava"]],["Groceries","Dal & pulses",["toor dal","moong dal","masoor dal","chana dal","urad dal","dal"]],["Groceries","Dry beans & legumes",["rajma","kabuli chana","black chana","soya chunks"]],["Groceries","Milk",["milk","doodh"]],["Groceries","Curd & yogurt",["curd","dahi","yogurt","yoghurt"]],["Groceries","Eggs",["egg","eggs"]],["Groceries","Cooking oil & ghee",["ghee","mustard oil","olive oil","groundnut oil"]],["Groceries","Spices & masala",["garam masala","jeera","haldi","hing","ajwain"]],["Groceries","Snacks & namkeen",["namkeen","bhujia","khakhra","chivda"]],["Groceries","Papad & fryums",["papad","fryums"]],["Groceries","Pickles & chutneys",["achar","pickle","chutney"]],["Food","Biryani & pulao",["biryani","pulao"]],["Food","Street food & chaat",["pani puri","vada pav","bhel puri","chaat"]],["Food","South Indian breakfast",["idli","dosa","uttapam"]],["Food","Thali & mess",["thali","mess fee"]],["Food","Tiffin service",["tiffin service"]],["Food","Swiggy orders",["swiggy"]],["Food","Zomato orders",["zomato"]]];
+for (const group of INDIA_TAXONOMY) {
+ const existing=BUILTIN_CATEGORIES.find(c=>c.id===group.id);
+ if(existing){existing.name=group.name;existing.subs=group.subs;}
+ else BUILTIN_CATEGORIES.push({...group,color:"#64748B"});
+}
+function suggestedDetail(text){
+ const normalized=" "+String(text??"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim()+" ";
+ for(const [category,subcategory,words] of INDIA_KEYWORDS)if(words.some(w=>normalized.includes(" "+w+" ")))return {category,subcategory};
+ return null;
+}
 const EMOJI_PALETTE = [
   "🏠","🌿","⚽","🎓","💻","🎸","🐾","🌊","🎨","🔧",
   "💼","🎪","🚀","🍕","🍜","🎁","🎵","🎬","🌍","⭐",
@@ -269,6 +281,7 @@ function productObservation(item){
    if(/^(g|gm|grams?)$/.test(u)){unit="kg";n/=1000;}else if(u==="kg"){unit="kg";}else if(u==="ml"){unit="L";n/=1000;}else if(/^(l|litres?)$/.test(u)){unit="L";}else if(u==="pack"){unit="pack";}else{unit="pc";}
    size=n*quantity;
  }
+ name=String(item.productAlias||"").trim()||name;
  const norm=name.normalize("NFKC").toLowerCase().replace(/\s+/g," ").trim();
  if(!norm||!size)return null;
  // Missing pack size is kept distinct from measured observations.
@@ -337,6 +350,7 @@ function inferCategoryWithConfidence(text) {
   for (const [kw, cat] of learnedRules()) {
     if (kw && v.includes(kw)) return { category: cat, confidence: "high" };
   }
+  const suggestion=suggestedDetail(text);if(suggestion)return {...suggestion,confidence:"medium"};
   const match = CATEGORY_RULES.find(([, words]) => words.some(w => (" "+v.replace(/[^a-z0-9]+/g," ")+" ").includes(" "+w+" ") || (w.length>3 && v.includes(w))));
   if (match) return { category: match[0], confidence: "medium" };
   if (/\b(lip |lash |brow |blush|contour|primer|concealer|highlighter|bronzer)\b/i.test(v)) return { category: "Beauty", confidence: "medium" };
@@ -481,8 +495,8 @@ function receiptMetadata(lines,merchant,items,amount,explicitTotal){
 function receiptItem(name,quantity,price,extra={}){
  name=name.trim().replace(/\s+/g," ");
  if(name.length<2||!/[a-z]/i.test(name)||!(quantity>0)||!(price>0))return null;
- const {category,confidence}=inferCategoryWithConfidence(name);
- return {name,quantity,price,category,confidence,...extra};
+ const {category,subcategory,confidence}=inferCategoryWithConfidence(name);
+ return {name,quantity,price,category,subcategory,confidence,...extra};
 }
 function receiptTable(lines){
  let header=null,rows=[];
@@ -534,8 +548,10 @@ function parseOrderSummary(text){
    ?? (profile?receiptLabeledAmount(lines,profile[2]):null)
    ?? receiptLabeledAmount(lines,/^(?:invoice value|invoice total|total amount|total)\b(?!\s+(?:tax|gst|discount|items|quantity|savings))/i);
  const table=receiptTable(lines),items=table.length?table:receiptInlineItems(lines);
- const amount=explicit??items.reduce((n,i)=>n+i.price,0);
- return {id:uid(),merchant,amount,date:purchaseDate(text),category:dominantCategory(items)??inferCategory(merchant),items,source:"receipt",receipt:receiptMetadata(lines,merchant,items,amount,explicit!==null),createdAt:new Date().toISOString()};
+ const amount=explicit??items.reduce((n,i)=>n+i.price,0),category=dominantCategory(items)??inferCategory(merchant);
+ const subs=[...new Set(items.filter(i=>i.category===category).map(i=>i.subcategory).filter(Boolean))],suggestion=suggestedDetail(merchant);
+ const subcategory=subs.length===1?subs[0]:!items.length&&suggestion?.category===category?suggestion.subcategory:null;
+ return {id:uid(),merchant,amount,date:purchaseDate(text),category,subcategory,items,source:"receipt",receipt:receiptMetadata(lines,merchant,items,amount,explicit!==null),createdAt:new Date().toISOString()};
 }
 
 // ─── Duplicate detection ──────────────────────────────────────────────────────
@@ -562,6 +578,21 @@ function totalsByCategory(){
  return [...totals].map(([id,value])=>{const meta=categoryMeta(id);return {id,name:meta.name,value:value/100,emoji:meta.emoji,color:meta.color};}).sort((a,b)=>b.value-a.value);
 }
 
+function totalsBySubcategory(transactions=state.transactions){
+ const totals=new Map(),add=(cat,sub,n)=>{const key=JSON.stringify([cat,sub||"Unspecified"]);totals.set(key,(totals.get(key)||0)+n);};
+ for(const tx of transactions){
+  const paid=Math.round(Number(tx.amount)*100);if(!Number.isFinite(paid)||paid<0)continue;
+  const items=(tx.items||[]).filter(i=>Number(i.price)>0&&Number.isFinite(Number(i.price)));
+  const sum=items.reduce((n,i)=>n+Math.round(Number(i.price)*100),0);
+  if(sum>paid||!sum){add(tx.category||"Other",tx.subcategory,paid);continue;}
+  for(const i of items)add(i.category||tx.category||"Other",i.subcategory,Math.round(Number(i.price)*100));
+  if(paid>sum)add(tx.category||"Other",tx.subcategory,paid-sum);
+ }
+ return [...totals].map(([key,amount])=>{const [category,subcategory]=JSON.parse(key);return {category,subcategory,amount:amount/100};}).sort((a,b)=>b.amount-a.amount);
+}
+function subcategoryReport(){
+ return '<section class="card"><h2>Subcategory spending</h2><p class="eyebrow">All recorded expenses</p><input id="subcategoryFilter" placeholder="Search category or subcategory" aria-label="Filter subcategories">'+(totalsBySubcategory().map(r=>'<div class="item-row subcategory-row" data-search="'+esc((categoryMeta(r.category).name+" "+r.subcategory).toLowerCase())+'"><span>'+esc(categoryMeta(r.category).name+" · "+r.subcategory)+'</span><strong>'+fmt(r.amount)+'</strong></div>').join("")||'<p>No spending yet.</p>')+'</section>';
+}
 function totalsByMerchant() {
   const totals = new Map();
   for (const tx of state.transactions) totals.set(tx.merchant, (totals.get(tx.merchant) ?? 0) + tx.amount);
@@ -600,7 +631,7 @@ function transactionRow(tx, showDelete = false) {
       <div class="tx-icon" style="background:${color}22;color:${color};font-size:17px;line-height:1">${esc(emoji)}</div>
       <div class="tx-meta">
         <strong>${esc(tx.merchant||"Unconfirmed merchant")}</strong>
-        <span>${(tx.items || []).length} items — ${esc(tx.date||"Date needs confirmation")}</span>
+        <span>${(tx.items || []).length} items · ${esc(tx.subcategory||meta.name)} · ${esc(tx.date||"Date needs confirmation")}</span>
       </div>
       <div class="tx-amount">${fmt(tx.amount)}</div>
       ${showDelete ? `<button data-delete="${esc(tx.id)}" aria-label="Delete" style="background:none;border:none;color:rgba(239,68,68,.7);font-size:16px;padding:4px 6px;cursor:pointer">✕</button>` : ""}
@@ -991,10 +1022,34 @@ function importScreen() {
 
 // ─── Parsed card ──────────────────────────────────────────────────────────────
 function parsedCard(parsed) {return '<section class="card"><h2>Review expense</h2>'+expenseEditor(parsed,"import")+'</section>';}
+function subcategoryOptions(category,selected){
+ const subs=categoryMeta(category).subs||[];
+ const values=selected&&!subs.includes(selected)?[selected,...subs]:subs;
+ return '<option value="">General / unspecified</option>'+values.map(s=>'<option value="'+esc(s)+'" '+(s===selected?'selected':'')+'>'+esc(s)+'</option>').join("");
+}
+function categoryFields(category,subcategory,item=false){
+ const catAttr=item?"data-item-cat":"data-category",subAttr=item?"data-item-sub":"data-subcategory";
+ return '<div class="category-fields"><label>Find category or subcategory<input data-cat-search placeholder="e.g. FASTag, dal, puja"></label><label>Category<select '+catAttr+'>'+categoryOptions(category)+'</select></label><label>Subcategory<select '+subAttr+'>'+subcategoryOptions(category,subcategory)+'</select></label></div>';
+}
+function bindCategorySearch(form){
+ form.addEventListener("input",e=>{
+  if(!e.target.matches("[data-cat-search]"))return;
+  const group=e.target.closest(".category-fields"),cat=group.querySelector("select"),sub=group.querySelectorAll("select")[1],q=e.target.value.trim().toLowerCase(),previous=cat.value;
+  const matches=allCategories().filter(c=>!q||c.name.toLowerCase().includes(q)||(c.subs||[]).some(s=>s.toLowerCase().includes(q)));
+  const current=allCategories().find(c=>c.id===previous);
+  if(current&&!matches.some(c=>c.id===previous))matches.unshift(current);
+  cat.innerHTML=matches.map(c=>'<option value="'+esc(c.id)+'" '+(c.id===previous?'selected':'')+'>'+esc(c.name)+'</option>').join("");
+  const selected=sub.value;sub.innerHTML=subcategoryOptions(cat.value,selected);
+ });
+ form.addEventListener("change",e=>{
+  if(!e.target.matches("[data-category],[data-item-cat]"))return;
+  const group=e.target.closest(".category-fields"),sub=group.querySelectorAll("select")[1];sub.innerHTML=subcategoryOptions(e.target.value,"");
+ });
+}
 function categoryOptions(selected){return allCategories().map(c=>'<option value="'+esc(c.id)+'" '+(c.id===selected?'selected':'')+'>'+esc(c.emoji+" "+c.name)+'</option>').join("");}
 
 function itemEditor(item={name:"",quantity:1,price:"",category:"Other"}){
- return '<div class="expense-item"><label>Product<input data-item-name value="'+esc(item.name)+'" placeholder="e.g. Persimmon 500 g"></label><label>Pack count<input data-item-qty type="number" min="0.001" step="any" value="'+esc(item.quantity??1)+'"></label><label>Line total ₹<input data-item-price type="number" min="0.01" step="0.01" value="'+esc(item.price)+'"></label><label>Category<select data-item-cat>'+categoryOptions(item.category)+'</select></label><button type="button" class="secondary" data-remove-item>Remove</button></div>';
+ return '<div class="expense-item"><label>Product<input data-item-name value="'+esc(item.name)+'" placeholder="e.g. Persimmon 500 g"></label><label>Pack count<input data-item-qty type="number" min="0.001" step="any" value="'+esc(item.quantity??1)+'"></label><label>Line total ₹<input data-item-price type="number" min="0.01" step="0.01" value="'+esc(item.price)+'"></label>'+categoryFields(item.category,item.subcategory,true)+'<label>Comparison name (optional)<input data-product-alias value="'+esc(item.productAlias||"")+'" placeholder="Same product name, no pack size"></label><button type="button" class="secondary" data-remove-item>Remove</button></div>';
 }
 
 function receiptEvidence(tx){
@@ -1003,12 +1058,12 @@ function receiptEvidence(tx){
  return '<div class="receipt-evidence"><p class="eyebrow">Extracted evidence · '+esc(r.adapter)+(r.invoiceNumber?' · '+esc(r.invoiceNumber):'')+'</p>'+numbers.map(([k,v])=>'<p class="eyebrow">'+esc(k)+': '+fmt(v)+'</p>').join("")+(r.warnings||[]).map(w=>'<p class="eyebrow">'+esc(w)+'</p>').join("")+'</div>';
 }
 function expenseEditor(tx,mode){
- return '<form class="expense-editor" data-expense-mode="'+mode+'" data-expense-id="'+esc(tx.id)+'"><div class="expense-fields"><label>Merchant<input required data-merchant value="'+esc(/^unknown$/i.test(tx.merchant||"")?"":tx.merchant)+'" placeholder="Confirm merchant"></label><label>Purchase date<input required type="date" data-date value="'+esc(/^\d{4}-\d{2}-\d{2}$/.test(tx.date||"")?tx.date:"")+'"></label><label>Amount paid ₹<input required data-amount type="number" min="0.01" step="0.01" value="'+esc(tx.amount||"")+'"></label><label>Category<select data-category>'+categoryOptions(tx.category)+'</select></label></div>'+receiptEvidence(tx)+'<p class="eyebrow">Enter pack size in product name (e.g. 500 g); quantity is pack count; price is the entire line total.</p><div data-items>'+ (tx.items||[]).map(itemEditor).join("")+'</div><button type="button" data-add-item class="secondary">+ Add item</button><p data-reconcile role="status" class="eyebrow"></p><button type="submit" class="primary">Save expense</button></form>';
+ return '<form class="expense-editor" data-expense-mode="'+mode+'" data-expense-id="'+esc(tx.id)+'"><div class="expense-fields"><label>Merchant<input required data-merchant value="'+esc(/^unknown$/i.test(tx.merchant||"")?"":tx.merchant)+'" placeholder="Confirm merchant"></label><label>Purchase date<input required type="date" data-date value="'+esc(/^\d{4}-\d{2}-\d{2}$/.test(tx.date||"")?tx.date:"")+'"></label><label>Amount paid ₹<input required data-amount type="number" min="0.01" step="0.01" value="'+esc(tx.amount||"")+'"></label>'+categoryFields(tx.category,tx.subcategory)+'</div>'+receiptEvidence(tx)+'<p class="eyebrow">Enter pack size in product name (e.g. 500 g); quantity is pack count; price is the entire line total.</p><div data-items>'+ (tx.items||[]).map(itemEditor).join("")+'</div><button type="button" data-add-item class="secondary">+ Add item</button><p data-reconcile role="status" class="eyebrow"></p><button type="submit" class="primary">Save expense</button></form>';
 }
 
 function readExpenseForm(form,original){
  const val=(q)=>form.querySelector(q).value;
- return {...original,merchant:val("[data-merchant]").trim(),date:val("[data-date]"),amount:Number(val("[data-amount]")),category:val("[data-category]"),items:[...form.querySelectorAll(".expense-item")].map(row=>({name:row.querySelector("[data-item-name]").value.trim(),quantity:Number(row.querySelector("[data-item-qty]").value),price:Number(row.querySelector("[data-item-price]").value),category:row.querySelector("[data-item-cat]").value,confidence:"high"})),createdAt:original.createdAt||new Date().toISOString()};
+ return {...original,merchant:val("[data-merchant]").trim(),date:val("[data-date]"),amount:Number(val("[data-amount]")),category:val("[data-category]"),subcategory:val("[data-subcategory]")||null,items:[...form.querySelectorAll(".expense-item")].map(row=>({name:row.querySelector("[data-item-name]").value.trim(),quantity:Number(row.querySelector("[data-item-qty]").value),price:Number(row.querySelector("[data-item-price]").value),category:row.querySelector("[data-item-cat]").value,subcategory:row.querySelector("[data-item-sub]").value||null,productAlias:row.querySelector("[data-product-alias]").value.trim()||null,confidence:"high"})),createdAt:original.createdAt||new Date().toISOString()};
 }
 
 function commitExpense(form){
@@ -1029,6 +1084,7 @@ function commitExpense(form){
 
 function bindExpenseEditors(){
  document.querySelectorAll(".expense-editor").forEach(form=>{
+   bindCategorySearch(form);
    const reconcile=()=>{const tx=readExpenseForm(form,{}),sum=tx.items.reduce((n,i)=>n+Math.round(i.price*100),0),delta=Math.round(tx.amount*100)-sum;form.querySelector("[data-reconcile]").textContent=tx.items.length?"Items "+fmt(sum/100)+" · Difference "+fmt(delta/100):"No item details: expense counts toward spending, not product history.";};
    form.addEventListener("input",reconcile);
    form.addEventListener("click",e=>{if(e.target.closest("[data-add-item]")){form.querySelector("[data-items]").insertAdjacentHTML("beforeend",itemEditor());reconcile();}if(e.target.closest("[data-remove-item]")){e.target.closest(".expense-item").remove();reconcile();}});
@@ -1050,11 +1106,13 @@ function insights() {
   const alertHtml = priceAlerts.length ? priceAlerts.map(a=>{
     const change=a.pct===0?"Unchanged":a.pct>0?"Increased":"Decreased";
     const unit=a.unit==="unspecified"?"recorded pack (size unconfirmed)":a.unit;
-    return '<section class="card insight-card"><div class="insight-top"><span>'+change+'</span><strong>'+(a.pct>0?"+":"")+a.pct+'%</strong></div><h3>'+esc(a.itemName)+'</h3><p>'+fmt(a.prevPrice)+' → '+fmt(a.latestPrice)+' / '+esc(unit)+'</p>'+a.events.map(e=>'<div class="item-row"><span>'+esc(e.date+' · '+e.merchant)+'</span><strong>'+fmt(e.price)+'</strong></div>').join("")+'</section>';
+    const cheapest=[...a.events].sort((x,y)=>x.price-y.price)[0];
+    return '<section class="card insight-card"><div class="insight-top"><span>'+change+'</span><strong>'+(a.pct>0?"+":"")+a.pct+'%</strong></div><h3>'+esc(a.itemName)+'</h3><p>'+fmt(a.prevPrice)+' → '+fmt(a.latestPrice)+' / '+esc(unit)+'</p><p>'+a.events.length+' observations · Lowest recorded: '+esc(cheapest.merchant)+' '+fmt(cheapest.price)+'</p>'+a.events.map(e=>'<div class="item-row"><span>'+esc(e.date+' · '+e.merchant)+'</span><strong>'+fmt(e.price)+'</strong></div>').join("")+'</section>';
   }).join("") : '<section class="card insight-card"><h3>No comparable purchases yet</h3><p>Add two dated purchases of the same product and compatible size to see its history, across retailers.</p></section>';
 
   return `
     <h1 class="screen-title">Insights</h1>
+    ${subcategoryReport()}
     ${alertHtml}
     ${topCat ? `
     <section class="card insight-card">
@@ -1168,6 +1226,7 @@ function showCategoryReviewModal(parsed) {
 
 // ─── Event binding ────────────────────────────────────────────────────────────
 function bindEvents() {
+  document.querySelector("#subcategoryFilter")?.addEventListener("input",e=>{const q=e.target.value.trim().toLowerCase();document.querySelectorAll(".subcategory-row").forEach(row=>row.hidden=!row.dataset.search.includes(q));});
   // Tab navigation
   document.querySelectorAll("[data-tab]").forEach(btn => {
     btn.addEventListener("click", () => { state.tab = btn.dataset.tab; render(); });

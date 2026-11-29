@@ -8,6 +8,8 @@ public struct LineItem: Codable, Hashable, Identifiable {
     public var category: SpendCategory
     public var categoryConfidence: CategoryConfidence
     public var sku: String?
+    public var subcategory: String?
+    public var productAlias: String?
 
     public init(
         id: UUID = UUID(),
@@ -16,7 +18,9 @@ public struct LineItem: Codable, Hashable, Identifiable {
         unitPrice: Decimal,
         category: SpendCategory,
         categoryConfidence: CategoryConfidence = .medium,
-        sku: String? = nil
+        sku: String? = nil,
+        subcategory: String? = nil,
+        productAlias: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -25,6 +29,8 @@ public struct LineItem: Codable, Hashable, Identifiable {
         self.category = category
         self.categoryConfidence = categoryConfidence
         self.sku = sku
+        self.subcategory = subcategory
+        self.productAlias = productAlias
     }
 
     public var total: Decimal {
@@ -53,6 +59,7 @@ public struct SpendTransaction: Codable, Hashable, Identifiable {
     public var items: [LineItem]
     public var confidence: Double
     public var receipt: ReceiptEvidence?
+    public var subcategory: String?
 
     public init(
         id: UUID = UUID(),
@@ -66,7 +73,8 @@ public struct SpendTransaction: Codable, Hashable, Identifiable {
         source: TransactionSource,
         items: [LineItem],
         confidence: Double = 1.0,
-        receipt: ReceiptEvidence? = nil
+        receipt: ReceiptEvidence? = nil,
+        subcategory: String? = nil
     ) {
         self.id = id
         self.date = date
@@ -80,6 +88,7 @@ public struct SpendTransaction: Codable, Hashable, Identifiable {
         self.items = items
         self.confidence = confidence
         self.receipt = receipt
+        self.subcategory = subcategory
     }
 }
 
@@ -745,4 +754,12 @@ public struct ReceiptEvidence: Codable, Hashable {
     public var discount: Decimal?
     public var tax: Decimal?
     public var warnings: [String]
+}
+
+
+public struct SubcategorySpend: Identifiable, Hashable {
+    public var category: SpendCategory
+    public var subcategory: String
+    public var amount: Decimal
+    public var id: String { category.rawValue + "|" + subcategory }
 }

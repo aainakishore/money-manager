@@ -48,3 +48,19 @@ test("unlabeled and ambiguous rows remain uncertain",()=>{
  const tx=run('parseReceipt("Merchant: Shop\\nTax Invoice\\nProduct 100 200 300\\nGrand Total 300")');
  assert.equal(tx.items.length,0);assert.ok(tx.receipt.warnings.includes("No reliable item rows found"));
 });
+
+test("India taxonomy coverage and suggestions",()=>{
+ const groups=run("allCategories()");
+ assert.ok(groups.length>=30);
+ assert.ok(groups.reduce((s,g)=>s+(g.subs||[]).length,0)>=350);
+ assert.equal(new Set(groups.map(g=>g.id)).size,groups.length);
+ assert.equal(run('suggestedDetail("FASTag recharge").subcategory'),"FASTag & toll");
+ assert.equal(run('suggestedDetail("toor dal 1 kg").subcategory'),"Dal & pulses");
+ assert.equal(run('suggestedDetail("puja samagri").category'),"Festivals");
+});
+test("subcategory totals reconcile and aliases preserve unit distinctions",()=>{
+ const rows=run('totalsBySubcategory([{amount:110,category:"Groceries",subcategory:"Milk",items:[{price:100,category:"Groceries",subcategory:"Fresh fruits"}]}])');
+ assert.equal(rows.reduce((s,x)=>s+x.amount,0),110);
+ const history=run('computePriceInsights([{id:"1",merchant:"DMart",date:"2026-11-28",items:[{name:"Amarphal 500 g",productAlias:"Persimmon",price:100}]},{id:"2",merchant:"Zepto",date:"2026-11-29",items:[{name:"Persimmon 250 g",productAlias:"Persimmon",price:60}]},{id:"3",merchant:"DMart",date:"2026-11-29",items:[{name:"Persimmon 2 pcs",productAlias:"Persimmon",price:20}]}])');
+ assert.equal(history.length,1);assert.equal(history[0].latestPrice,240);
+});
