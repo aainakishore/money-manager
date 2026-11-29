@@ -579,11 +579,15 @@ final class SpendingStore: ObservableObject {
     /// Write the whole next snapshot atomically before publishing changes.
     private func persistLedger(_ ledger: SyncLedger) throws {
         guard !transactionStorageBlocked else { throw PortableBackup.Failure.storage }
-        let encrypted = try SecureStorageService.encrypt(ledger.encoded())
+        let encoded = try ledger.encoded()
+        // Canonicalize ISO-8601 precision before publishing. The revision must identify
+        // the same content in memory, on disk and in an exported file.
+        let canonical = try SyncLedger.decode(encoded)
+        let encrypted = try SecureStorageService.encrypt(encoded)
         try encrypted.write(to: Self.dataURL, options: .atomic)
-        syncLedger = ledger
+        syncLedger = canonical
         isApplyingPersistedExpense = true
-        transactions = ledger.transactions
+        transactions = canonical.transactions
         isApplyingPersistedExpense = false
         transactionWriteError = nil
     }

@@ -262,6 +262,7 @@ const DEFAULT_TRANSACTIONS = [
 
 var browserSyncRecords;
 var browserStorageBlocked;
+var browserStorageSnapshot;
 const syncCategoryPairs=[["Groceries","groceries"],["Food","foodDelivery"],["Shopping","shopping"],["Beauty","beauty"],["Supplements","supplements"],["Clothing","clothing"],["Bills","bills"],["Transport","transport"],["Subscriptions","subscriptions"],["Electronics","electronics"],["Travel","travel"],["Entertainment","entertainment"],["Medical","medical"],["Education","education"],["Fitness","fitness"],["Housing","housing"],["Household","household"],["Domestic Help","domesticHelp"],["Vehicle","vehicle"],["Insurance","insurance"],["Taxes","taxes"],["Finance","finance"],["Family","family"],["Pets","pets"],["Festivals","festivals"],["Gifts","gifts"],["Charity","charity"],["Work","work"],["Jewellery","jewellery"],["Digital Services","digitalServices"],["Agriculture","agriculture"],["Services","miscServices"],["Other","other"]];
 const syncUUID=x=>typeof x==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 const syncID=x=>String(x).toLowerCase();
@@ -335,6 +336,13 @@ function mergeSyncLedgers(local,incoming,policy="reject"){
  return {ledger:validateSyncLedger({format:"moneylens-sync-1",records:[...map.values()]}),conflicts};
 }
 function revisionFor(old,id){return {id,revision:uid(),ancestors:old?[...new Set([...old.ancestors,old.revision])].sort():[],wire:old?.wire??null,wireJSON:old?.wireJSON??null,dirty:true};}
+function writeBrowserSnapshot(value){
+ const current=localStorage.getItem("moneylens.transactions");
+ if(current!==browserStorageSnapshot)throw Error("Another tab changed expenses. Reload this tab before saving or syncing.");
+ const encoded=JSON.stringify(value);
+ localStorage.setItem("moneylens.transactions",encoded);
+ browserStorageSnapshot=encoded;
+}
 function persistBrowserTransactions(next){
  if(browserStorageBlocked)throw Error("Existing storage is unreadable");
  const previous=new Map(state.transactions.map(t=>[syncID(t.id),t])),old=new Map((browserSyncRecords||[]).map(r=>[r.id,r])),newRows=new Map(next.map(t=>[syncID(t.id),t]));
@@ -345,7 +353,7 @@ function persistBrowserTransactions(next){
  for(const [id,tx] of newRows){const prior=old.get(id);records.push(prior&&stableJSON(previous.get(id))===stableJSON(tx)?prior:revisionFor(prior,id));}
  for(const [id,prior] of old)if(!newRows.has(id))records.push(previous.has(id)?{...revisionFor(prior,id),wire:null,wireJSON:null,dirty:false}:prior);
  if(records.some(r=>r.ancestors.length>2000))throw Error("Revision history limit");
- localStorage.setItem("moneylens.transactions",JSON.stringify({format:"moneylens-local-1",transactions:next,records}));
+ writeBrowserSnapshot({format:"moneylens-local-1",transactions:next,records});
  browserSyncRecords=records;state.transactions=next;
 }
 function prepareBrowserLedger(){
@@ -354,14 +362,14 @@ function prepareBrowserLedger(){
  for(const [id,tx] of rows){if(!map.has(id))map.set(id,revisionFor(null,id));const r=map.get(id);if(r.dirty||!r.wire){const wire=toWire(tx,r.wire);map.set(id,{...r,wire,wireJSON:JSON.stringify(wire),dirty:false});}}
  const records=[...map.values()];
  const ledger=validateSyncLedger({format:"moneylens-sync-1",records:records.map(r=>({id:r.id,revision:r.revision,ancestors:r.ancestors,transaction:rows.has(r.id)?r.wire:null,transactionJSON:rows.has(r.id)?r.wireJSON??JSON.stringify(r.wire):null}))});
- localStorage.setItem("moneylens.transactions",JSON.stringify({format:"moneylens-local-1",transactions:state.transactions,records}));
+ writeBrowserSnapshot({format:"moneylens-local-1",transactions:state.transactions,records});
  browserSyncRecords=records;return ledger;
 }
 function applyBrowserLedger(ledger){
  const current=new Map(state.transactions.map(t=>[syncID(t.id),t])),stamps=new Map((browserSyncRecords||[]).map(r=>[r.id,r]));
  const rows=[],records=[];
  for(const r of ledger.records){if(r.transaction){const existing=current.get(r.id);rows.push(existing&&sameWire(stamps.get(r.id)?.wire,r.transaction)?existing:fromWire(r.transaction));}records.push({id:r.id,revision:r.revision,ancestors:r.ancestors,wire:r.transaction,wireJSON:r.transactionJSON,dirty:false});}
- localStorage.setItem("moneylens.transactions",JSON.stringify({format:"moneylens-local-1",transactions:rows,records}));
+ writeBrowserSnapshot({format:"moneylens-local-1",transactions:rows,records});
  browserSyncRecords=records;state.transactions=rows;
 }
 async function syncKey(passphrase,salt){
@@ -468,6 +476,7 @@ function validateExpense(tx){
 function loadTransactions(){
  try{
   const raw=localStorage.getItem("moneylens.transactions");
+  browserStorageSnapshot=raw;
   if(raw===null){browserSyncRecords=[];browserStorageBlocked=false;return [];}
   const saved=JSON.parse(raw),rows=Array.isArray(saved)?saved:saved.format==="moneylens-local-1"?saved.transactions:null;
   if(!Array.isArray(rows))throw Error("Invalid stored transactions");
@@ -475,7 +484,7 @@ function loadTransactions(){
   if(!Array.isArray(browserSyncRecords)||browserSyncRecords.some(r=>!r||typeof r.id!=="string"||!Array.isArray(r.ancestors)))throw Error("Invalid stored revision history");
   browserStorageBlocked=false;
   const migrated=rows.map(tx=>({...tx,id:syncUUID(tx.id)?tx.id:uid(),date:purchaseDate(tx.date)||tx.date}));
-  if(Array.isArray(saved)&&migrated.some((t,i)=>t.id!==rows[i].id))localStorage.setItem("moneylens.transactions",JSON.stringify(migrated));
+  if(Array.isArray(saved)&&migrated.some((t,i)=>t.id!==rows[i].id))writeBrowserSnapshot(migrated);
   return migrated;
  }catch(e){browserStorageBlocked=true;browserSyncRecords=[];alert("Stored transactions could not be read. Existing storage has not been cleared.");return [];}
 }

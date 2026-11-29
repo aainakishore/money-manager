@@ -151,6 +151,7 @@ public struct SyncRecord: Codable, Hashable, Identifiable {
         id = try c.decode(UUID.self, forKey: .id)
         revision = try c.decode(String.self, forKey: .revision)
         ancestors = try c.decode([String].self, forKey: .ancestors)
+        guard c.contains(.transactionJSON) else { throw SyncLedger.Failure.invalid }
         if let payload = try c.decodeIfPresent(String.self, forKey: .transactionJSON) {
             let json = JSONDecoder()
             json.dateDecodingStrategy = .iso8601
