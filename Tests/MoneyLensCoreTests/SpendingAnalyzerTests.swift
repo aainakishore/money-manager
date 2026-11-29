@@ -12,12 +12,12 @@ final class SpendingAnalyzerTests: XCTestCase {
         june = SampleData.calendar.date(from: DateComponents(year: 2026, month: 6, day: 14))
     }
 
-    func monthlyTotal() {
+    func testMonthlyTotal() {
         let total = analyzer.monthlyTotal(for: SampleData.transactions, containing: june)
         XCTAssertEqual(total, 9505)
     }
 
-    func categoryBreakdownUsesLineItems() {
+    func testCategoryBreakdownUsesLineItems() {
         let categories = analyzer.categoryBreakdown(for: SampleData.transactions, containing: june)
         let beauty = categories.first { $0.category == .beauty }
         let supplements = categories.first { $0.category == .supplements }
@@ -26,7 +26,7 @@ final class SpendingAnalyzerTests: XCTestCase {
         XCTAssertEqual(supplements?.amount, 1248)
     }
 
-    func priceIncreaseInsights() {
+    func testPriceIncreaseInsights() {
         let insights = analyzer.priceIncreaseInsights(for: SampleData.transactions, minimumPercentageIncrease: 10)
 
         XCTAssertTrue(insights.contains { insight in

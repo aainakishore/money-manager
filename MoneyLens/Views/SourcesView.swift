@@ -16,6 +16,10 @@ struct SourcesView: View {
     @State private var pendingRestoreData: Data?
     @State private var pendingRestorePreview: BackupPreview?
     @State private var showRestorePreview = false
+    @State private var allowLegacyBackup = false
+    @State private var confirmReplace = false
+    @State private var pendingRestorePassphrase = ""
+    @State private var pendingLegacyAllowed = false
 
     private let casParser = CASPortfolioParser()
 
@@ -172,13 +176,14 @@ struct SourcesView: View {
                         .autocorrectionDisabled()
 
                     Button("Create encrypted backup") {
+                        backupURL = nil
                         do {
                             let data = try store.encryptedBackupData(passphrase: backupPassphrase)
                             if let iCloudURL = try writeICloudBackupIfAvailable(data: data) {
                                 backupURL = iCloudURL
                                 backupStatus = "Encrypted backup saved to iCloud container."
                             } else {
-                                backupURL = try writeTempFile(name: "moneylens_backup.enc", data: data)
+                                backupURL = try writeTempFile(name: "moneylens_backup_\(UUID().uuidString).enc", data: data)
                                 backupStatus = "iCloud unavailable. Backup generated locally for sharing."
                             }
                         } catch {
@@ -192,6 +197,7 @@ struct SourcesView: View {
                         }
                     }
 
+                    Toggle("Allow legacy backup import (insecure)", isOn: $allowLegacyBackup)
                     Button("Restore encrypted backup") {
                         showRestorePicker = true
                     }
@@ -202,9 +208,9 @@ struct SourcesView: View {
                             .foregroundStyle(.secondary)
                     }
                 } header: {
-                    Text("Backup pack")
+                    Text("Transaction backup")
                 } footer: {
-                    Text("Use a strong passphrase. Without it, encrypted backup cannot be restored.")
+                    Text("AES-256-GCM encrypted transaction backups. Use at least 12 characters and store your passphrase safely. Budgets, portfolio and settings are not included. Legacy backups are unauthenticated: import only trusted files, then create a new backup.")
                 }
             }
             .navigationTitle("Sources")
@@ -226,8 +232,12 @@ struct SourcesView: View {
                         defer {
                             if didAccess { url.stopAccessingSecurityScopedResource() }
                         }
+                        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                        guard size <= PortableBackup.maximumBytes else { throw PortableBackup.Failure.oversized }
                         let data = try Data(contentsOf: url)
-                        let preview = try store.previewEncryptedBackupData(data, passphrase: backupPassphrase)
+                        let preview = try store.previewEncryptedBackupData(data, passphrase: backupPassphrase, allowLegacy: allowLegacyBackup)
+                        pendingRestorePassphrase = backupPassphrase
+                        pendingLegacyAllowed = allowLegacyBackup
                         pendingRestoreData = data
                         pendingRestorePreview = preview
                         showRestorePreview = true
@@ -247,6 +257,13 @@ struct SourcesView: View {
                 Section("Backup preview") {
                     if let preview = pendingRestorePreview {
                         Label("Transactions: \(preview.transactionCount)", systemImage: "tray.full")
+                        Text("New IDs: \(preview.newCount) · Existing IDs: \(preview.existingIDCount)")
+                        Text("Merge keeps your current record for each matching transaction ID. Similar purchases with different IDs are preserved.")
+                            .font(.caption)
+                        if preview.isLegacy {
+                            Text("Legacy format: authenticity cannot be verified. Restore only if you trust the file.")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
 
                         if let start = preview.dateRangeStart, let end = preview.dateRangeEnd {
                             Label(
@@ -278,18 +295,26 @@ struct SourcesView: View {
                     }
                     .foregroundStyle(MoneyLensTheme.teal)
 
-                    Button("Replace current data") {
-                        applyRestore(merge: false)
+                    Button("Replace current transactions", role: .destructive) {
+                        confirmReplace = true
                     }
                     .foregroundStyle(MoneyLensTheme.red)
                 }
             }
             .navigationTitle("Confirm Restore")
+            .confirmationDialog("Replace every current transaction?", isPresented: $confirmReplace, titleVisibility: .visible) {
+                Button("Replace all transactions", role: .destructive) { applyRestore(merge: false) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This removes current transactions that are absent from the backup. Export a separate backup first.")
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
                         pendingRestoreData = nil
                         pendingRestorePreview = nil
+                        pendingRestorePassphrase = ""
+                        pendingLegacyAllowed = false
                         showRestorePreview = false
                     }
                 }
@@ -305,7 +330,7 @@ struct SourcesView: View {
         }
 
         do {
-            try store.restoreFromEncryptedBackupData(data, passphrase: backupPassphrase, merge: merge)
+            try store.restoreFromEncryptedBackupData(data, passphrase: pendingRestorePassphrase, merge: merge, allowLegacy: pendingLegacyAllowed)
             backupStatus = merge
                 ? "Backup restored and merged successfully."
                 : "Backup restored and replaced current transactions."
@@ -315,6 +340,8 @@ struct SourcesView: View {
 
         pendingRestoreData = nil
         pendingRestorePreview = nil
+        pendingRestorePassphrase = ""
+        pendingLegacyAllowed = false
         showRestorePreview = false
     }
 
@@ -330,7 +357,7 @@ struct SourcesView: View {
         }
         let docs = ubiquity.appendingPathComponent("Documents", isDirectory: true)
         try FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
-        let url = docs.appendingPathComponent("moneylens_backup.enc")
+        let url = docs.appendingPathComponent("moneylens_backup_\(UUID().uuidString).enc")
         try data.write(to: url, options: .atomic)
         return url
     }

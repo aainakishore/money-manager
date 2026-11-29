@@ -72,8 +72,20 @@ public struct BrokerConnectorRegistry {
     public init() {}
 
     public func connector(for provider: BrokerProvider) -> BrokerConnector {
-        // Replace with real implementations when credentials become available.
-        MockBrokerConnector(provider: provider)
+        // Production must never silently substitute demo holdings.
+        UnavailableBrokerConnector(provider: provider)
     }
 }
 
+
+private struct UnavailableBrokerConnector: BrokerConnector {
+    let provider: BrokerProvider
+    func fetchHoldings() async throws -> [BrokerHoldingDTO] {
+        throw BrokerConnectionError.notConfigured
+    }
+}
+
+private enum BrokerConnectionError: LocalizedError {
+    case notConfigured
+    var errorDescription: String? { "Live broker integration is not configured. Use manual or CAS import." }
+}
