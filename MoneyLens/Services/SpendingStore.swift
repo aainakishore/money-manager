@@ -165,21 +165,19 @@ final class SpendingStore: ObservableObject {
 
     init(analyzer: SpendingAnalyzer = SpendingAnalyzer(calendar: SampleData.calendar)) {
         self.analyzer = analyzer
-        // Load from disk; fall back to sample data on first launch
+        // Load existing transactions; a new installation starts empty.
         let loaded = Self.loadFromDisk()
         self.transactions = (loaded ?? []).sorted { $0.date > $1.date }
         // Never replace an existing unreadable encrypted file with sample data.
         transactionStorageBlocked = loaded == nil && FileManager.default.fileExists(atPath: Self.dataURL.path)
 
-        self.categoryBudgets = Self.loadBudgetsFromDisk() ?? [
+        let loadedBudgets = Self.loadBudgetsFromDisk()
+        self.categoryBudgets = loadedBudgets ?? [
             .foodDelivery: 4000,
             .groceries: 9000,
             .shopping: 6000,
             .subscriptions: 1500
         ]
-        if Self.loadBudgetsFromDisk() == nil {
-            saveBudgets()
-        }
 
         self.subscriptionActions = Self.loadSubscriptionActionsFromDisk() ?? [:]
         self.ignoredDedupePairs = Self.loadIgnoredDedupePairsFromDisk() ?? []
@@ -192,6 +190,12 @@ final class SpendingStore: ObservableObject {
         self.consentLedger = Self.loadConsentLedgerFromDisk() ?? []
         self.auditEvents = Self.loadAuditEventsFromDisk() ?? []
         self.corporateActions = Self.loadCorporateActionsFromDisk() ?? []
+
+        // All stored properties must be initialized before calling instance methods.
+        // Only create defaults for a missing file; preserve unreadable existing data.
+        if loadedBudgets == nil && !FileManager.default.fileExists(atPath: Self.budgetURL.path) {
+            saveBudgets()
+        }
     }
 
     // MARK: - Computed analytics
