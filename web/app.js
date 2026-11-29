@@ -259,6 +259,154 @@ const DEFAULT_TRANSACTIONS = [
   }
 ];
 
+
+var browserSyncRecords;
+var browserStorageBlocked;
+var browserStorageSnapshot;
+const syncCategoryPairs=[["Groceries","groceries"],["Food","foodDelivery"],["Shopping","shopping"],["Beauty","beauty"],["Supplements","supplements"],["Clothing","clothing"],["Bills","bills"],["Transport","transport"],["Subscriptions","subscriptions"],["Electronics","electronics"],["Travel","travel"],["Entertainment","entertainment"],["Medical","medical"],["Education","education"],["Fitness","fitness"],["Housing","housing"],["Household","household"],["Domestic Help","domesticHelp"],["Vehicle","vehicle"],["Insurance","insurance"],["Taxes","taxes"],["Finance","finance"],["Family","family"],["Pets","pets"],["Festivals","festivals"],["Gifts","gifts"],["Charity","charity"],["Work","work"],["Jewellery","jewellery"],["Digital Services","digitalServices"],["Agriculture","agriculture"],["Services","miscServices"],["Other","other"]];
+const syncUUID=x=>typeof x==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
+const syncID=x=>String(x).toLowerCase();
+function wireCategory(id){const c=syncCategoryPairs.find(p=>p[0]===id);if(!c)throw Error("Custom parent category '"+id+"' is not portable. Assign a built-in parent and custom subcategory before syncing.");return c[1];}
+function browserCategory(id){const c=syncCategoryPairs.find(p=>p[1]===id);if(!c)throw Error("Unsupported native category "+id);return c[0];}
+function wireDate(iso){const d=new Date(iso);if(!Number.isFinite(d.getTime()))throw Error("Invalid purchase date");const p=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(d);const v=t=>p.find(x=>x.type===t).value;return v("year")+"-"+v("month")+"-"+v("day");}
+const validMoney=n=>typeof n==="number"&&Number.isFinite(n)&&n>=0&&n<=Number.MAX_SAFE_INTEGER/100;
+function toWire(tx,old){
+ if(!syncUUID(tx.id)||!/^\d{4}-\d{2}-\d{2}$/.test(tx.date||"")||purchaseDate(tx.date)!==tx.date||!validMoney(tx.amount)||!String(tx.merchant||"").trim())throw Error("Correct invalid merchant/date/amount or legacy ID before sync: "+String(tx.merchant||"Unknown"));
+ const sources=["receiptEmail","shareSheet","screenshotOCR","bankFeed","paymentNotification","upiDeepLink","manual"];
+ const source=sources.includes(tx.source)?tx.source:tx.source==="receipt"?"shareSheet":tx.source==="upi"?"upiDeepLink":"manual";
+ const items=(tx.items||[]).map((item,i)=>{
+   const q=Number(item.quantity??1);
+   if(!Number.isInteger(q)||q<1||q>10000||!validMoney(Number(item.price))||!String(item.name||"").trim())throw Error("Unsupported item quantity/price: "+item.name+". Native sync requires integer pack count.");
+   const prior=syncUUID(item.id)?old?.items?.find(x=>syncID(x.id)===syncID(item.id)):old?.items?.[i];
+   const price=prior&&prior.name===item.name&&prior.quantity===q&&Math.abs(prior.unitPrice*q-Number(item.price))<0.0000001?prior.unitPrice:Number(item.price)/q;
+   return {id:syncUUID(item.id)?syncID(item.id):prior?.id??uid(),name:item.name,quantity:q,unitPrice:price,category:wireCategory(item.category||tx.category),categoryConfidence:["high","medium","low"].includes(item.confidence)?item.confidence:"medium",...(prior?.sku?{sku:prior.sku}:{}),...(item.subcategory?{subcategory:item.subcategory}:{}),...(item.productAlias?{productAlias:item.productAlias}:{})};
+ });
+ const receipt=tx.receipt?{adapter:String(tx.receipt.adapter||"Generic"),warnings:Array.isArray(tx.receipt.warnings)?tx.receipt.warnings.map(String):[],...Object.fromEntries(["invoiceNumber","subtotal","fees","discount","tax"].filter(k=>tx.receipt[k]!==null&&tx.receipt[k]!==undefined).map(k=>[k,tx.receipt[k]]))}:undefined;
+ return {id:syncID(tx.id),date:old&&wireDate(old.date)===tx.date?old.date:new Date(tx.date+"T12:00:00+05:30").toISOString().replace(".000Z","Z"),merchant:tx.merchant,sourceApp:tx.sourceApp||old?.sourceApp||tx.merchant,amount:tx.amount,currencyCode:"INR",category:wireCategory(tx.category),source,items,confidence:typeof old?.confidence==="number"?old.confidence:0.9,...(tx.paymentApp||old?.paymentApp?{paymentApp:tx.paymentApp||old.paymentApp}:{}),...(receipt?{receipt}:{}),...(tx.subcategory?{subcategory:tx.subcategory}:{})};
+}
+function fromWire(tx){
+ if(!syncUUID(tx.id)||!validMoney(tx.amount)||tx.currencyCode!=="INR"||typeof tx.merchant!=="string"||!tx.merchant.trim()||!Array.isArray(tx.items)||!Number.isFinite(tx.confidence)||typeof tx.sourceApp!=="string"||!["receiptEmail","shareSheet","screenshotOCR","bankFeed","paymentNotification","upiDeepLink","manual"].includes(tx.source))throw Error("Unsupported transaction in sync file");
+ const ids=new Set();
+ const items=tx.items.map(i=>{
+   if(!syncUUID(i.id)||ids.has(syncID(i.id))||typeof i.name!=="string"||!Number.isInteger(i.quantity)||i.quantity<=0||!validMoney(i.unitPrice)||!["high","medium","low"].includes(i.categoryConfidence)||!validMoney(i.unitPrice*i.quantity))throw Error("Invalid sync item");
+   ids.add(syncID(i.id));return {id:syncID(i.id),name:i.name,quantity:i.quantity,price:i.unitPrice*i.quantity,category:browserCategory(i.category),confidence:i.categoryConfidence,subcategory:i.subcategory,productAlias:i.productAlias};
+ });
+ if(tx.receipt&&(!Array.isArray(tx.receipt.warnings)||tx.receipt.warnings.some(x=>typeof x!=="string")||typeof tx.receipt.adapter!=="string"))throw Error("Invalid receipt evidence");
+ return {id:syncID(tx.id),date:wireDate(tx.date),merchant:tx.merchant,sourceApp:tx.sourceApp,paymentApp:tx.paymentApp,amount:tx.amount,category:browserCategory(tx.category),subcategory:tx.subcategory,source:tx.source,items,receipt:tx.receipt};
+}
+function stableJSON(value){
+ if(Array.isArray(value))return "["+value.map(stableJSON).join(",")+"]";
+ if(value&&typeof value==="object")return "{"+Object.keys(value).filter(k=>value[k]!==undefined).sort().map(k=>JSON.stringify(k)+":"+stableJSON(value[k])).join(",")+"}";
+ return JSON.stringify(value);
+}
+function validateSyncLedger(input){
+ if(!input||input.format!=="moneylens-sync-1"||!Array.isArray(input.records)||input.records.length>100000)throw Error("Invalid sync format");
+ const ids=new Set(),records=[];
+ for(const raw of input.records){
+  if(!raw||!syncUUID(raw.id)||ids.has(syncID(raw.id))||!syncUUID(raw.revision)||raw.revision!==syncID(raw.revision)||!Array.isArray(raw.ancestors)||raw.ancestors.length>2000||new Set(raw.ancestors).size!==raw.ancestors.length||raw.ancestors.includes(raw.revision)||raw.ancestors.some(x=>!syncUUID(x)||x!==syncID(x)))throw Error("Invalid sync revision");
+  const id=syncID(raw.id);ids.add(id);
+  if(raw.transactionJSON!==undefined&&raw.transactionJSON!==null&&typeof raw.transactionJSON!=="string")throw Error("Invalid transaction payload");
+  const payload=raw.transactionJSON!=null?JSON.parse(raw.transactionJSON):raw.transaction??null;
+  if(payload!=null){if(syncID(payload.id)!==id)throw Error("Record ID mismatch");fromWire(payload);}
+  records.push({id,revision:raw.revision,ancestors:raw.ancestors,transaction:payload,transactionJSON:payload==null?null:raw.transactionJSON??JSON.stringify(payload)});
+ }
+ return {format:"moneylens-sync-1",records};
+}
+function sameWire(a,b){
+ if(a==null||b==null)return a==null&&b==null;
+ // Swift UUID encoder uses uppercase; web uses lowercase.
+ const normalize=x=>({...x,id:syncID(x.id),items:x.items.map(i=>({...i,id:syncID(i.id)}))});
+ return stableJSON(normalize(a))===stableJSON(normalize(b));
+}
+function mergeSyncLedgers(local,incoming,policy="reject"){
+ local=validateSyncLedger(local);incoming=validateSyncLedger(incoming);
+ const map=new Map(local.records.map(x=>[x.id,x])),conflicts=[];
+ for(const remote of incoming.records){
+  const current=map.get(remote.id);if(!current){map.set(remote.id,remote);continue;}
+  if(current.revision===remote.revision){if(!sameWire(current.transaction,remote.transaction)||stableJSON([...current.ancestors].sort())!==stableJSON([...remote.ancestors].sort()))throw Error("Mismatched identical revision");continue;}
+  const rn=remote.ancestors.includes(current.revision),ln=current.ancestors.includes(remote.revision);
+  if(rn&&ln)throw Error("Invalid revision cycle");
+  if(rn){if(current.ancestors.some(x=>!remote.ancestors.includes(x)))throw Error("Invalid ancestry");map.set(remote.id,remote);}
+  else if(ln){if(remote.ancestors.some(x=>!current.ancestors.includes(x)))throw Error("Invalid ancestry");}
+  else {
+   conflicts.push({id:remote.id,local:current.transaction,incoming:remote.transaction});
+   if(policy!=="reject"){const chosen=policy==="local"?current:remote;map.set(remote.id,{id:remote.id,revision:uid(),ancestors:[...new Set([...current.ancestors,...remote.ancestors,current.revision,remote.revision])].sort(),transaction:chosen.transaction,transactionJSON:chosen.transactionJSON});}
+  }
+ }
+ return {ledger:validateSyncLedger({format:"moneylens-sync-1",records:[...map.values()]}),conflicts};
+}
+function revisionFor(old,id){return {id,revision:uid(),ancestors:old?[...new Set([...old.ancestors,old.revision])].sort():[],wire:old?.wire??null,wireJSON:old?.wireJSON??null,dirty:true};}
+function writeBrowserSnapshot(value){
+ const current=localStorage.getItem("moneylens.transactions");
+ if(current!==browserStorageSnapshot)throw Error("Another tab changed expenses. Reload this tab before saving or syncing.");
+ const encoded=JSON.stringify(value);
+ localStorage.setItem("moneylens.transactions",encoded);
+ browserStorageSnapshot=encoded;
+}
+function persistBrowserTransactions(next){
+ if(browserStorageBlocked)throw Error("Existing storage is unreadable");
+ const previous=new Map(state.transactions.map(t=>[syncID(t.id),t])),old=new Map((browserSyncRecords||[]).map(r=>[r.id,r])),newRows=new Map(next.map(t=>[syncID(t.id),t]));
+ if(newRows.size!==next.length)throw Error("Duplicate transaction IDs");
+ const records=[];
+ // Seed existing legacy rows before the first mutation so a deletion receives a tombstone.
+ for(const [id] of previous)if(!old.has(id))old.set(id,revisionFor(null,id));
+ for(const [id,tx] of newRows){const prior=old.get(id);records.push(prior&&stableJSON(previous.get(id))===stableJSON(tx)?prior:revisionFor(prior,id));}
+ for(const [id,prior] of old)if(!newRows.has(id))records.push(previous.has(id)?{...revisionFor(prior,id),wire:null,wireJSON:null,dirty:false}:prior);
+ if(records.some(r=>r.ancestors.length>2000))throw Error("Revision history limit");
+ writeBrowserSnapshot({format:"moneylens-local-1",transactions:next,records});
+ browserSyncRecords=records;state.transactions=next;
+}
+function prepareBrowserLedger(){
+ if(browserStorageBlocked)throw Error("Existing storage is unreadable");
+ const map=new Map((browserSyncRecords||[]).map(r=>[r.id,r])),rows=new Map(state.transactions.map(t=>[syncID(t.id),t]));
+ for(const [id,tx] of rows){if(!map.has(id))map.set(id,revisionFor(null,id));const r=map.get(id);if(r.dirty||!r.wire){const wire=toWire(tx,r.wire);map.set(id,{...r,wire,wireJSON:JSON.stringify(wire),dirty:false});}}
+ const records=[...map.values()];
+ const ledger=validateSyncLedger({format:"moneylens-sync-1",records:records.map(r=>({id:r.id,revision:r.revision,ancestors:r.ancestors,transaction:rows.has(r.id)?r.wire:null,transactionJSON:rows.has(r.id)?r.wireJSON??JSON.stringify(r.wire):null}))});
+ writeBrowserSnapshot({format:"moneylens-local-1",transactions:state.transactions,records});
+ browserSyncRecords=records;return ledger;
+}
+function applyBrowserLedger(ledger){
+ const current=new Map(state.transactions.map(t=>[syncID(t.id),t])),stamps=new Map((browserSyncRecords||[]).map(r=>[r.id,r]));
+ const rows=[],records=[];
+ for(const r of ledger.records){if(r.transaction){const existing=current.get(r.id);rows.push(existing&&sameWire(stamps.get(r.id)?.wire,r.transaction)?existing:fromWire(r.transaction));}records.push({id:r.id,revision:r.revision,ancestors:r.ancestors,wire:r.transaction,wireJSON:r.transactionJSON,dirty:false});}
+ writeBrowserSnapshot({format:"moneylens-local-1",transactions:rows,records});
+ browserSyncRecords=records;state.transactions=rows;
+}
+async function syncKey(passphrase,salt){
+ const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(passphrase),"PBKDF2",false,["deriveKey"]);
+ return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:600000,hash:"SHA-256"},key,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+}
+async function sealSync(ledger,passphrase){
+ if([...passphrase].length<12||!passphrase.trim())throw Error("Use at least 12 characters");
+ const portable={format:ledger.format,records:ledger.records.map(r=>({id:r.id,revision:r.revision,ancestors:r.ancestors,transactionJSON:r.transactionJSON??(r.transaction?JSON.stringify(r.transaction):null)}))};
+ const plain=new TextEncoder().encode(JSON.stringify(portable));if(plain.length>50*1024*1024-49)throw Error("Sync file exceeds 50 MB");
+ const header=new Uint8Array(21);header.set(new TextEncoder().encode("MLBK2"));header.set(crypto.getRandomValues(new Uint8Array(16)),5);
+ const iv=crypto.getRandomValues(new Uint8Array(12)),key=await syncKey(passphrase,header.slice(5));
+ const encrypted=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:header,tagLength:128},key,plain));
+ const file=new Uint8Array(33+encrypted.length);file.set(header);file.set(iv,21);file.set(encrypted,33);return file;
+}
+async function openSync(bytes,passphrase){
+ if(bytes.length<49||bytes.length>50*1024*1024||new TextDecoder().decode(bytes.slice(0,5))!=="MLBK2")throw Error("Unsupported sync file");
+ const header=bytes.slice(0,21),key=await syncKey(passphrase,header.slice(5));let plaintext;
+ try{plaintext=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.slice(21,33),additionalData:header,tagLength:128},key,bytes.slice(33));}catch{throw Error("Wrong passphrase or damaged sync file");}
+ const payload=JSON.parse(new TextDecoder().decode(plaintext));
+ if(!Array.isArray(payload?.records)||payload.records.some(r=>!Object.prototype.hasOwnProperty.call(r,"transactionJSON")))throw Error("Unsupported sync record encoding");
+ return validateSyncLedger(payload);
+}
+function showSyncDialog(){
+ if(document.getElementById("syncDialog"))return;
+ const dialog=document.createElement("dialog");dialog.id="syncDialog";dialog.className="personalization-dialog";
+ dialog.innerHTML='<h2>Encrypted file sync</h2><p>Exchange expenses and deletion history with your iPhone or another browser. This is manual file sync, not live cloud sync.</p><label>Shared passphrase<input id="syncPassword" type="password" autocomplete="off"></label><button class="primary" id="syncExport">Export sync file</button><label>Import .enc file<input type="file" id="syncFile" accept=".enc"></label><button class="secondary" id="syncPreview">Preview import</button><div id="syncReview"></div><p id="syncStatus" role="status"></p><button class="secondary" id="syncClose">Close</button>';
+ document.body.appendChild(dialog);const q=id=>dialog.querySelector("#"+id),status=m=>q("syncStatus").textContent=m;let incoming=null,signature="";
+ const busy=async fn=>{q("syncExport").disabled=q("syncPreview").disabled=true;try{await fn();}catch(e){status(e.message);}finally{q("syncExport").disabled=q("syncPreview").disabled=false;}};
+ q("syncExport").onclick=()=>busy(async()=>{status("Encrypting…");const bytes=await sealSync(prepareBrowserLedger(),q("syncPassword").value);const url=URL.createObjectURL(new Blob([bytes],{type:"application/octet-stream"}));const a=document.createElement("a");a.href=url;a.download="moneylens_sync_"+uid()+".enc";a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);status("Encrypted file generated.");});
+ const describe=t=>t?String(t.merchant)+" · "+fmt(t.amount)+" · "+wireDate(t.date):"Deleted";
+ const preview=()=>{const result=mergeSyncLedgers(prepareBrowserLedger(),incoming);signature=stableJSON(result.conflicts);q("syncReview").innerHTML='<p>'+incoming.records.filter(r=>r.transaction).length+' active expenses · '+incoming.records.filter(r=>!r.transaction).length+' deletion markers · '+result.conflicts.length+' conflicts</p>'+result.conflicts.map(c=>'<p>'+esc(c.id.slice(0,8)+": This device: "+describe(c.local)+" | File: "+describe(c.incoming))+'</p>').join("")+(result.conflicts.length?'<button class="secondary" data-policy="local">Keep this device for conflicts</button><button class="secondary" data-policy="incoming">Use file for conflicts</button>':'<button class="primary" data-policy="reject">Merge sync file</button>');};
+ q("syncPreview").onclick=()=>busy(async()=>{incoming=null;q("syncReview").replaceChildren();const file=q("syncFile").files[0];if(!file||file.size>50*1024*1024)throw Error("Choose a sync file under 50 MB");status("Decrypting…");incoming=await openSync(new Uint8Array(await file.arrayBuffer()),q("syncPassword").value);preview();status("Review before applying.");});
+ q("syncReview").onclick=e=>{const btn=e.target.closest("[data-policy]");if(!btn||!incoming)return;try{const local=prepareBrowserLedger(),check=mergeSyncLedgers(local,incoming);if(stableJSON(check.conflicts)!==signature){preview();status("Local data changed; review again.");return;}const result=mergeSyncLedgers(local,incoming,btn.dataset.policy);if(btn.dataset.policy==="reject"&&result.conflicts.length)throw Error("Review conflicts first");applyBrowserLedger(result.ledger);dialog.close();render();alert("Sync merged. Export an updated file to send changes back.");}catch(err){status(err.message);}};
+ q("syncClose").onclick=()=>dialog.close();dialog.addEventListener("close",()=>dialog.remove());dialog.showModal();
+}
+
 // ─── State ────────────────────────────────────────────────────────────────────
 const state = {
   tab: "dashboard",
@@ -325,19 +473,22 @@ function validateExpense(tx){
  return "";
 }
 
-function loadTransactions() {
-  try {
-    const raw=localStorage.getItem("moneylens.transactions");
-    if(raw===null)return [];
-    const saved=JSON.parse(raw);
-    if(!Array.isArray(saved))throw Error("Invalid data");
-    return saved.map(tx=>({...tx,date:purchaseDate(tx.date)||tx.date}));
-  } catch(e) { alert("Stored transactions could not be read. Existing storage has not been cleared."); return []; }
+function loadTransactions(){
+ try{
+  const raw=localStorage.getItem("moneylens.transactions");
+  browserStorageSnapshot=raw;
+  if(raw===null){browserSyncRecords=[];browserStorageBlocked=false;return [];}
+  const saved=JSON.parse(raw),rows=Array.isArray(saved)?saved:saved.format==="moneylens-local-1"?saved.transactions:null;
+  if(!Array.isArray(rows))throw Error("Invalid stored transactions");
+  browserSyncRecords=Array.isArray(saved)?[]:saved.records;
+  if(!Array.isArray(browserSyncRecords)||browserSyncRecords.some(r=>!r||typeof r.id!=="string"||!Array.isArray(r.ancestors)))throw Error("Invalid stored revision history");
+  browserStorageBlocked=false;
+  const migrated=rows.map(tx=>({...tx,id:syncUUID(tx.id)?tx.id:uid(),date:purchaseDate(tx.date)||tx.date}));
+  if(Array.isArray(saved)&&migrated.some((t,i)=>t.id!==rows[i].id))writeBrowserSnapshot(migrated);
+  return migrated;
+ }catch(e){browserStorageBlocked=true;browserSyncRecords=[];alert("Stored transactions could not be read. Existing storage has not been cleared.");return [];}
 }
-
-function saveTransactions() {
-  localStorage.setItem("moneylens.transactions", JSON.stringify(state.transactions));
-}
+function saveTransactions(){persistBrowserTransactions(state.transactions);}
 
 // ─── Learned rules (category layer 1) ────────────────────────────────────────
 function learnedRules() {
@@ -1031,7 +1182,7 @@ function expenseMatches(tx, filters={}){
  return search.toLowerCase().trim().split(/\s+/).every(t=>hay.includes(t));
 }
 function orders(){
- return '<h1 class="screen-title">Expenses</h1><div class="actions"><button class="primary" id="manualOrder">+ Add expense</button><button class="secondary" id="merchantIconsBtn">Merchant icons</button></div><section class="card order-filters"><label>Search<input id="orderSearch" placeholder="Merchant, item, category, invoice"></label><label>Category<select id="orderCategory"><option value="">All categories</option>'+categoryOptions("")+'</select></label><label>From<input id="orderFrom" type="date"></label><label>To<input id="orderTo" type="date"></label><label>Sort<select id="orderSort"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="high">Highest amount</option><option value="low">Lowest amount</option></select></label><button class="secondary" id="clearOrderFilters">Clear filters</button><p id="orderSummary" role="status"></p></section><section class="card" id="orderResults">'+
+ return '<h1 class="screen-title">Expenses</h1><div class="actions"><button class="primary" id="manualOrder">+ Add expense</button><button class="secondary" id="merchantIconsBtn">Merchant icons</button><button class="secondary" id="syncBtn">Encrypted sync</button></div><section class="card order-filters"><label>Search<input id="orderSearch" placeholder="Merchant, item, category, invoice"></label><label>Category<select id="orderCategory"><option value="">All categories</option>'+categoryOptions("")+'</select></label><label>From<input id="orderFrom" type="date"></label><label>To<input id="orderTo" type="date"></label><label>Sort<select id="orderSort"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="high">Highest amount</option><option value="low">Lowest amount</option></select></label><button class="secondary" id="clearOrderFilters">Clear filters</button><p id="orderSummary" role="status"></p></section><section class="card" id="orderResults">'+
  [...state.transactions].sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(tx=>'<div class="order-entry" data-tx-id="'+esc(tx.id)+'">'+transactionRow(tx,true)+'<div id="edit-'+esc(tx.id)+'" hidden></div></div>').join("")+
  '<p id="noOrderResults" hidden>No matching expenses.</p></section><button class="secondary" id="addCategoryBtn">+ Create custom category</button>';
 }
@@ -1127,7 +1278,7 @@ function bindCategorySearch(form){
 function categoryOptions(selected){return allCategories().map(c=>'<option value="'+esc(c.id)+'" '+(c.id===selected?'selected':'')+'>'+esc(c.emoji+" "+c.name)+'</option>').join("");}
 
 function itemEditor(item={name:"",quantity:1,price:"",category:"Other"}){
- return '<div class="expense-item"><label>Product<input data-item-name value="'+esc(item.name)+'" placeholder="e.g. Persimmon 500 g"></label><label>Pack count<input data-item-qty type="number" min="0.001" step="any" value="'+esc(item.quantity??1)+'"></label><label>Line total ₹<input data-item-price type="number" min="0.01" step="0.01" value="'+esc(item.price)+'"></label>'+categoryFields(item.category,item.subcategory,true)+'<label>Comparison name (optional)<input data-product-alias value="'+esc(item.productAlias||"")+'" placeholder="Same product name, no pack size"></label><button type="button" class="secondary" data-remove-item>Remove</button></div>';
+ return '<div class="expense-item" data-item-id="'+esc(item.id||"")+'"><label>Product<input data-item-name value="'+esc(item.name)+'" placeholder="e.g. Persimmon 500 g"></label><label>Pack count<input data-item-qty type="number" min="0.001" step="any" value="'+esc(item.quantity??1)+'"></label><label>Line total ₹<input data-item-price type="number" min="0.01" step="0.01" value="'+esc(item.price)+'"></label>'+categoryFields(item.category,item.subcategory,true)+'<label>Comparison name (optional)<input data-product-alias value="'+esc(item.productAlias||"")+'" placeholder="Same product name, no pack size"></label><button type="button" class="secondary" data-remove-item>Remove</button></div>';
 }
 
 function receiptEvidence(tx){
@@ -1141,7 +1292,7 @@ function expenseEditor(tx,mode){
 
 function readExpenseForm(form,original){
  const val=(q)=>form.querySelector(q).value;
- return {...original,merchant:val("[data-merchant]").trim(),date:val("[data-date]"),amount:Number(val("[data-amount]")),category:val("[data-category]"),subcategory:val("[data-subcategory]")||null,items:[...form.querySelectorAll(".expense-item")].map(row=>({name:row.querySelector("[data-item-name]").value.trim(),quantity:Number(row.querySelector("[data-item-qty]").value),price:Number(row.querySelector("[data-item-price]").value),category:row.querySelector("[data-item-cat]").value,subcategory:row.querySelector("[data-item-sub]").value||null,productAlias:row.querySelector("[data-product-alias]").value.trim()||null,confidence:"high"})),createdAt:original.createdAt||new Date().toISOString()};
+ return {...original,merchant:val("[data-merchant]").trim(),date:val("[data-date]"),amount:Number(val("[data-amount]")),category:val("[data-category]"),subcategory:val("[data-subcategory]")||null,items:[...form.querySelectorAll(".expense-item")].map(row=>({id:row.dataset.itemId||uid(),name:row.querySelector("[data-item-name]").value.trim(),quantity:Number(row.querySelector("[data-item-qty]").value),price:Number(row.querySelector("[data-item-price]").value),category:row.querySelector("[data-item-cat]").value,subcategory:row.querySelector("[data-item-sub]").value||null,productAlias:row.querySelector("[data-product-alias]").value.trim()||null,confidence:"high"})),createdAt:original.createdAt||new Date().toISOString()};
 }
 
 function commitExpense(form){
@@ -1156,7 +1307,7 @@ function commitExpense(form){
  if(dupe&&!confirm("Possible duplicate: "+dupe.merchant+" "+fmt(dupe.amount)+". Keep both?"))return;
  const next=editing?state.transactions.map(t=>t.id===tx.id?tx:t):[tx,...state.transactions];
  // Persist first, so a failed write cannot discard the draft or existing records.
- try{localStorage.setItem("moneylens.transactions",JSON.stringify(next));}catch(e){alert("Could not save: device storage is unavailable or full. Your draft remains open.");return;}
+ try{persistBrowserTransactions(next);}catch(e){alert("Could not save: "+e.message+". Your draft remains open.");return;}
  state.transactions=next;state.parsed=null;state.receiptText="";state.tab="orders";render();
 }
 
@@ -1364,6 +1515,7 @@ function bindEvents() {
   for(const id of ["orderSearch","orderCategory","orderFrom","orderTo","orderSort"])document.getElementById(id)?.addEventListener("input",filterOrders);
   document.getElementById("clearOrderFilters")?.addEventListener("click",()=>{for(const id of ["orderSearch","orderCategory","orderFrom","orderTo"])document.getElementById(id).value="";document.getElementById("orderSort").value="newest";filterOrders();});
   document.getElementById("merchantIconsBtn")?.addEventListener("click",showMerchantIcons);
+  document.getElementById("syncBtn")?.addEventListener("click",showSyncDialog);
   filterOrders();
   bindExpenseEditors();
 
@@ -1374,7 +1526,7 @@ function bindEvents() {
       e.stopPropagation();
       if (confirm("Remove this order?")) {
         const next=state.transactions.filter(tx => tx.id !== btn.dataset.delete);
-        try{localStorage.setItem("moneylens.transactions",JSON.stringify(next));state.transactions=next;render();}catch(e){alert("Delete failed: storage unavailable.");}
+        try{persistBrowserTransactions(next);render();}catch(e){alert("Delete failed: "+e.message);}
       }
     });
   });

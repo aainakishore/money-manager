@@ -20,6 +20,13 @@ struct SourcesView: View {
     @State private var confirmReplace = false
     @State private var pendingRestorePassphrase = ""
     @State private var pendingLegacyAllowed = false
+    @State private var showSyncPicker = false
+    @State private var showSyncPreview = false
+    @State private var syncURL: URL?
+    @State private var pendingSync: SyncLedger?
+    @State private var conflictDescriptions: [String] = []
+    @State private var syncPassword = ""
+    @State private var syncStatus = ""
 
     private let casParser = CASPortfolioParser()
 
@@ -212,8 +219,61 @@ struct SourcesView: View {
                 } footer: {
                     Text("AES-256-GCM encrypted transaction backups. Use at least 12 characters and store your passphrase safely. Budgets, portfolio and settings are not included. Legacy backups are unauthenticated: import only trusted files, then create a new backup.")
                 }
+                Section("iPhone ↔ Mac file sync") {
+                    SecureField("Shared sync passphrase", text: $syncPassword).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Create encrypted sync file") {
+                        syncURL = nil
+                        do {
+                            let data = try store.exportSyncData(passphrase: syncPassword)
+                            syncURL = try writeTempFile(name: "moneylens_sync_\(UUID().uuidString).enc", data: data)
+                            syncStatus = "File ready. Share to Files or AirDrop to your Mac."
+                        } catch { syncStatus = error.localizedDescription }
+                    }
+                    if let syncURL { ShareLink(item: syncURL) { Label("Share sync file", systemImage: "arrow.up.doc") } }
+                    Button("Import sync file") { showSyncPicker = true }
+                    Text("Manual two-way file exchange. Deletions travel with records. Concurrent edits require your decision. This does not sync budgets, portfolios or icons.").font(.caption)
+                    if !syncStatus.isEmpty { Text(syncStatus).font(.caption) }
+                    if let error = store.transactionWriteError { Text(error).foregroundStyle(.orange).font(.caption) }
+                }
             }
             .navigationTitle("Sources")
+            .sheet(isPresented: $showSyncPreview) {
+                NavigationStack {
+                    List {
+                        if let incoming = pendingSync {
+                            Section("Incoming file") {
+                                Text("\(incoming.transactions.count) active expenses")
+                                Text("\(incoming.records.filter { $0.transaction == nil }.count) deletion markers")
+                                Text("\(conflictDescriptions.count) conflicts")
+                            }
+                            if !conflictDescriptions.isEmpty {
+                                Section("Concurrent changes") {
+                                    ForEach(conflictDescriptions, id: \.self) { Text($0).font(.caption) }
+                                    Text("Choose one side for all conflicts. Nonconflicting updates are always merged.").font(.caption)
+                                    Button("Keep this device for conflicts") { applySyncFile(.keepLocal) }
+                                    Button("Use file for conflicts", role: .destructive) { applySyncFile(.keepIncoming) }
+                                }
+                            } else {
+                                Button("Merge sync file") { applySyncFile(.reject) }
+                            }
+                        }
+                    }.navigationTitle("Review synchronization")
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { pendingSync = nil; showSyncPreview = false } } }
+                }
+            }
+            .fileImporter(isPresented: $showSyncPicker, allowedContentTypes: [.data, UTType(filenameExtension: "enc") ?? .data]) { result in
+                do {
+                    let url = try result.get()
+                    let accessing = url.startAccessingSecurityScopedResource()
+                    defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    guard size <= PortableBackup.maximumBytes else { throw PortableBackup.Failure.oversized }
+                    let incoming = try store.readSyncData(Data(contentsOf: url), passphrase: syncPassword)
+                    conflictDescriptions = try store.syncConflictDescriptions(incoming)
+                    pendingSync = incoming
+                    showSyncPreview = true
+                } catch { syncStatus = error.localizedDescription }
+            }
             .sheet(isPresented: $showRestorePreview) {
                 restorePreviewSheet
             }
@@ -343,6 +403,22 @@ struct SourcesView: View {
         pendingRestorePassphrase = ""
         pendingLegacyAllowed = false
         showRestorePreview = false
+    }
+
+    private func applySyncFile(_ policy: SyncConflictPolicy) {
+        guard let incoming = pendingSync else { return }
+        do {
+            // If the local state changed while previewing, require a fresh preview.
+            guard try store.syncConflictDescriptions(incoming) == conflictDescriptions else {
+                conflictDescriptions = try store.syncConflictDescriptions(incoming)
+                syncStatus = "Local changes detected. Review the updated conflicts."
+                return
+            }
+            try store.applySync(incoming, policy: policy)
+            syncStatus = "Merged successfully. Export an updated file to send changes back."
+            pendingSync = nil
+            showSyncPreview = false
+        } catch { syncStatus = error.localizedDescription; pendingSync = nil; showSyncPreview = false }
     }
 
     private func writeTempFile(name: String, data: Data) throws -> URL {

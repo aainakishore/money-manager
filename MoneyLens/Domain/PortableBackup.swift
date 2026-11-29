@@ -125,3 +125,160 @@ public enum PortableBackup {
         return result
     }
 }
+
+
+/// Portable synchronization envelope. A missing transaction is a deletion tombstone.
+/// Revisions are random UUIDs, not clock timestamps. Ancestry establishes causality.
+public struct SyncRecord: Codable, Hashable, Identifiable {
+    public var id: UUID
+    public var revision: String
+    public var ancestors: [String]
+    public var transaction: SpendTransaction?
+
+    public init(id: UUID, revision: String = UUID().uuidString.lowercased(), ancestors: [String] = [], transaction: SpendTransaction?) {
+        self.id = id
+        self.revision = revision
+        self.ancestors = ancestors
+        self.transaction = transaction
+    }
+
+    // Preserve precise Decimal values while passing through JavaScript's numeric representation.
+    // The web client retains this serialized payload unchanged until the record is edited.
+    private enum CodingKeys: String, CodingKey { case id, revision, ancestors, transactionJSON }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        revision = try c.decode(String.self, forKey: .revision)
+        ancestors = try c.decode([String].self, forKey: .ancestors)
+        guard c.contains(.transactionJSON) else { throw SyncLedger.Failure.invalid }
+        if let payload = try c.decodeIfPresent(String.self, forKey: .transactionJSON) {
+            let json = JSONDecoder()
+            json.dateDecodingStrategy = .iso8601
+            transaction = try json.decode(SpendTransaction.self, from: Data(payload.utf8))
+        } else { transaction = nil }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(revision, forKey: .revision)
+        try c.encode(ancestors, forKey: .ancestors)
+        if let transaction {
+            let json = JSONEncoder()
+            json.dateEncodingStrategy = .iso8601
+            json.outputFormatting = [.sortedKeys]
+            try c.encode(String(decoding: json.encode(transaction), as: UTF8.self), forKey: .transactionJSON)
+        } else { try c.encodeNil(forKey: .transactionJSON) }
+    }
+}
+
+public enum SyncConflictPolicy {
+    case reject, keepLocal, keepIncoming
+}
+
+public struct SyncLedger: Codable, Hashable {
+    public var format = "moneylens-sync-1"
+    public var records: [SyncRecord] = []
+    public var transactions: [SpendTransaction] { records.compactMap(\.transaction).sorted { $0.date > $1.date } }
+
+    public enum Failure: LocalizedError {
+        case invalid, conflict, limit
+        public var errorDescription: String? {
+            switch self {
+            case .invalid: return "Invalid or unsupported synchronization data."
+            case .conflict: return "Concurrent changes detected. Choose a conflict policy after reviewing the preview."
+            case .limit: return "Synchronization history limit exceeded. No data was changed."
+            }
+        }
+    }
+
+    public static func bootstrap(_ transactions: [SpendTransaction]) -> SyncLedger {
+        SyncLedger(records: transactions.map { SyncRecord(id: $0.id, transaction: $0) })
+    }
+
+    public func validated() throws -> SyncLedger {
+        guard format == "moneylens-sync-1", records.count <= 100_000,
+              Set(records.map(\.id)).count == records.count else { throw Failure.invalid }
+        for row in records {
+            guard UUID(uuidString: row.revision) != nil, row.revision == row.revision.lowercased(),
+                  row.ancestors.count <= 2_000, Set(row.ancestors).count == row.ancestors.count,
+                  !row.ancestors.contains(row.revision),
+                  row.ancestors.allSatisfy({ UUID(uuidString: $0) != nil && $0 == $0.lowercased() }),
+                  row.transaction == nil || row.transaction?.id == row.id else { throw Failure.invalid }
+        }
+        _ = try PortableBackup.merge(existing: [], incoming: transactions)
+        return self
+    }
+
+    public static func decode(_ data: Data) throws -> SyncLedger {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(SyncLedger.self, from: data).validated()
+    }
+
+    public func encoded() throws -> Data {
+        _ = try validated()
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(self)
+    }
+
+    /// Record local additions, edits and deletions, preserving unchanged revisions.
+    public func updating(_ next: [SpendTransaction]) throws -> SyncLedger {
+        guard Set(next.map(\.id)).count == next.count else { throw Failure.invalid }
+        let rows = Dictionary(uniqueKeysWithValues: next.map { ($0.id, $0) })
+        let prior = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+        var result = records.map { old -> SyncRecord in
+            let updated = rows[old.id]
+            guard old.transaction != updated else { return old }
+            return SyncRecord(id: old.id, ancestors: Array(Set(old.ancestors + [old.revision])).sorted(), transaction: updated)
+        }
+        result += next.filter { prior[$0.id] == nil }.map { SyncRecord(id: $0.id, transaction: $0) }
+        return try SyncLedger(records: result).validated()
+    }
+
+    public func conflicts(with incoming: SyncLedger) throws -> [UUID] {
+        _ = try validated()
+        _ = try incoming.validated()
+        let local = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+        return try incoming.records.compactMap { remote in
+            guard let current = local[remote.id] else { return nil }
+            if current.revision == remote.revision {
+                guard current.transaction == remote.transaction, Set(current.ancestors) == Set(remote.ancestors) else { throw Failure.invalid }
+                return nil
+            }
+            let remoteNewer = remote.ancestors.contains(current.revision)
+            let localNewer = current.ancestors.contains(remote.revision)
+            guard !(remoteNewer && localNewer) else { throw Failure.invalid }
+            return remoteNewer || localNewer ? nil : remote.id
+        }
+    }
+
+    /// A resolution descends from both versions, so either old file becomes stale.
+    public func merged(with incoming: SyncLedger, policy: SyncConflictPolicy = .reject) throws -> SyncLedger {
+        let conflicts = Set(try conflicts(with: incoming))
+        if !conflicts.isEmpty, case .reject = policy { throw Failure.conflict }
+        var result = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+        for remote in incoming.records {
+            guard let local = result[remote.id] else { result[remote.id] = remote; continue }
+            if conflicts.contains(remote.id) {
+                let chosen: SpendTransaction?
+                switch policy {
+                case .keepLocal: chosen = local.transaction
+                case .keepIncoming: chosen = remote.transaction
+                case .reject: throw Failure.conflict
+                }
+                let history = Set(local.ancestors + remote.ancestors + [local.revision, remote.revision])
+                result[remote.id] = SyncRecord(id: remote.id, ancestors: history.sorted(), transaction: chosen)
+            } else if remote.ancestors.contains(local.revision) {
+                guard Set(local.ancestors).isSubset(of: Set(remote.ancestors)) else { throw Failure.invalid }
+                result[remote.id] = remote
+            } else if local.ancestors.contains(remote.revision) {
+                guard Set(remote.ancestors).isSubset(of: Set(local.ancestors)) else { throw Failure.invalid }
+            }
+        }
+        return try SyncLedger(records: Array(result.values)).validated()
+    }
+}
