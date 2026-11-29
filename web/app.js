@@ -368,7 +368,7 @@ function detectMerchantName(text){
 function detectFormat(text) {
   const lower = text.toLowerCase();
   if (lower.includes("upi transaction id") || lower.includes("upi lite") ||
-      lower.includes("google transaction id") || lower.includes("phonepay")) return "upi";
+      lower.includes("google transaction id") || lower.includes("phonepay") || lower.includes("phonepe transaction id")) return "upi";
   if ((lower.includes("tax invoice") || lower.includes("invoice no")) &&
       (lower.includes("hsn") || lower.includes("invoice value") || lower.includes("sgst"))) return "pdf";
   return "order";
@@ -396,7 +396,7 @@ function parseUPIPayment(text) {
   return {
     id: uid(), merchant: payee, amount,
     date: dateMatch?.[1] ?? "Today", category,
-    items: [{ name: `Payment to ${payee}`, price: amount, category, confidence }]
+    items: [{ name: `Payment to ${payee}`, price: amount, quantity: 1, category, confidence }]
   };
 }
 
@@ -436,23 +436,106 @@ function parsePDFInvoice(text) {
 }
 
 // ─── Order summary parser ─────────────────────────────────────────────────────
-function parseOrderSummary(text){
- const merchant=detectMerchantName(text),items=[];
- const excluded=/^(?:total|sub\s*total|grand|paid|order|invoice|tax|gst|cgst|sgst|igst|delivery|discount|coupon|platform|packaging|handling|shipping|amount|net payable|payment|sold by|seller|merchant|ship to|date|round off|bill total)\b/i;
- for(const raw of String(text).split(/\n/)){
-   const line=raw.trim();
-   if(!line||excluded.test(line))continue;
-   const m=line.match(/^(.+?)\s+(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)\s*$/i)||line.match(/^(.+?)\s{2,}([\d,]+(?:\.\d{1,2})?)\s*$/);
-   if(!m)continue;
-   let name=m[1].trim();if(name.length<2||!/[a-z]/i.test(name)||/^(?:\d{1,2}\s+[a-z]{3,9}\s+\d{4})$/i.test(name))continue;
-   let quantity=1;const q=name.match(/\s+[x×]\s*(\d+(?:\.\d+)?)$/i);if(q){quantity=Number(q[1]);name=name.slice(0,q.index).trim();}
-   const price=Number(m[2].replaceAll(",",""));if(!(price>0)||!(quantity>0))continue;
-   const {category,confidence}=inferCategoryWithConfidence(name);
-   items.push({name,price,quantity,category,confidence});
+
+const RECEIPT_PROFILES = [
+ ["DMart",/^(?:dmart|d[\s-]?mart|avenue supermarts)$/i,/^(?:net payable|net amount|bill total|grand total)\b/i],
+ ["Zepto",/^zepto$/i,/^(?:amount paid|total paid|to pay)\b/i],
+ ["Blinkit",/^blinkit$/i,/^(?:invoice value|invoice total|amount paid)\b/i],
+ ["MilkBasket",/^milkbasket$/i,/^(?:total amount|amount debited|amount paid)\b/i],
+ ["Instamart",/^instamart$/i,/^(?:to pay|amount paid|bill total)\b/i],
+ ["Amazon",/^amazon$/i,/^(?:order total|grand total|invoice total)\b/i],
+ ["Swiggy",/^swiggy$/i,/^(?:bill total|to pay|amount paid)\b/i],
+ ["Zomato",/^zomato$/i,/^(?:grand total|amount paid|to pay)\b/i]
+];
+const receiptMoney = /^(?:₹|rs\.?|inr)?\s*(-?[\d,]+(?:\.\d{1,2})?)\s*$/i;
+function receiptNumber(s){
+ const m=String(s??"").trim().match(receiptMoney);if(!m)return null;
+ const n=Number(m[1].replaceAll(",",""));return Number.isFinite(n)?n:null;
+}
+function receiptLabeledAmount(lines,pattern){
+ for(let i=lines.length-1;i>=0;i--){
+  if(!pattern.test(lines[i]))continue;
+  const tail=lines[i].replace(pattern,"").replace(/^\s*[:=–-]\s*/,"").trim();
+  const value=receiptNumber(tail)|| (receiptNumber(tail)===0?0:null);
+  if(value!==null)return value;
+  if(!tail){const next=receiptNumber(lines[i+1]);if(next!==null)return next;}
  }
- const total=extractTotal(text);
- const amount=total??items.reduce((n,i)=>n+i.price,0);
- return {id:uid(),merchant,amount,date:purchaseDate(text),category:dominantCategory(items)??inferCategory(merchant),items,source:"receipt",rawText:String(text),createdAt:new Date().toISOString()};
+ return null;
+}
+function receiptMetadata(lines,merchant,items,amount,explicitTotal){
+ const profile=RECEIPT_PROFILES.find(p=>p[1].test(merchant));
+ const ref=lines.map(l=>l.match(/^(?:invoice|bill|order)\s*(?:number|no\.?|id|#)\s*[:#-]?\s*([a-z0-9][a-z0-9/_-]{1,79})\s*$/i)).find(Boolean)?.[1]??"";
+ const sumLabels=(re)=>{const values=lines.filter(l=>re.test(l)).map(l=>receiptNumber(l.replace(re,"").replace(/^\s*[:=–]\s*/,""))).filter(v=>v!==null);return values.length?values.reduce((a,b)=>a+b,0):null;};
+ const subtotal=receiptLabeledAmount(lines,/^(?:items? subtotal|item total|sub\s*total)\b/i);
+ const fees=sumLabels(/^(?:delivery(?: fee| charges?)?|handling(?: fee| charges?)?|platform(?: fee| charges?)?|packaging(?: fee| charges?)?|shipping(?: fee| charges?)?)\b/i);
+ const discount=receiptLabeledAmount(lines,/^(?:total discount|coupon discount|discount|coupon savings)\b/i);
+ const tax=receiptLabeledAmount(lines,/^(?:total gst|total tax|gst|tax)\b/i)??sumLabels(/^(?:cgst|sgst|igst)\b/i);
+ const itemSum=items.reduce((a,b)=>a+b.price,0),warnings=[];
+ if(!merchant)warnings.push("Merchant not identified");
+ if(!explicitTotal)warnings.push("Total not explicitly identified; confirm amount paid");
+ if(!items.length)warnings.push("No reliable item rows found");
+ if(!purchaseDate(lines.join("\n")))warnings.push("Purchase date not identified");
+ if(items.length&&Math.abs(itemSum+(fees??0)+(tax??0)-Math.abs(discount??0)-amount)>0.011)warnings.push("Item totals and labeled charges do not reconcile; tax may already be included");
+ return {adapter:profile?.[0]??"Generic",invoiceNumber:ref,subtotal,fees,discount:discount===null?null:Math.abs(discount),tax,warnings};
+}
+function receiptItem(name,quantity,price,extra={}){
+ name=name.trim().replace(/\s+/g," ");
+ if(name.length<2||!/[a-z]/i.test(name)||!(quantity>0)||!(price>0))return null;
+ const {category,confidence}=inferCategoryWithConfidence(name);
+ return {name,quantity,price,category,confidence,...extra};
+}
+function receiptTable(lines){
+ let header=null,rows=[];
+ const cells=l=>l.split(/\s*\|\s*|\t+|\s{2,}/).map(x=>x.trim());
+ for(const line of lines){
+  const c=cells(line),h=c.map(x=>x.toLowerCase().replace(/\s+/g," "));
+  if(c.length>=3){
+   const name=h.findIndex(x=>/^(?:item(?: name| description)?|product(?: name)?|description|particulars)$/.test(x));
+   const qty=h.findIndex(x=>/^(?:qty|quantity|nos)$/.test(x));
+   const total=h.findIndex(x=>/^(?:amount|total|line total|net amount|total amount|final amount)$/.test(x));
+   if(name>=0&&qty>=0&&total>=0){header={name,qty,total,mrp:h.indexOf("mrp"),discount:h.indexOf("discount"),tax:h.findIndex(x=>/^(gst|tax)$/.test(x)),count:c.length};continue;}
+  }
+  if(!header)continue;
+  if(/^(?:grand total|total|invoice value|sub\s*total|amount paid|net payable|bill total|order total|to pay)\b/i.test(line)){header=null;continue;}
+  if(c.length!==header.count)continue;
+  const q=receiptNumber(c[header.qty]),price=receiptNumber(c[header.total]);
+  const item=receiptItem(c[header.name],q,price,{mrp:receiptNumber(c[header.mrp]),discount:receiptNumber(c[header.discount]),tax:receiptNumber(c[header.tax])});
+  if(item)rows.push(item);
+ }
+ return rows;
+}
+function receiptInlineItems(lines){
+ const items=[],excluded=/^(?:total|sub\s*total|grand|paid|order|invoice|bill\b|tax|gst|cgst|sgst|igst|delivery|discount|coupon|platform|packaging|handling|shipping|amount|net|payment|sold by|seller|merchant|ship to|date|round off|to pay|mrp|balance|cash|change|customer|address|phone|hsn)\b/i;
+ for(let i=0;i<lines.length;i++){
+  let line=lines[i];
+  if(!line||excluded.test(line)||line.includes("|"))continue;
+  const standalone=/^(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d{1,2})?$/i;
+  if(!/(?:₹|rs\.?|inr)\s*\d/i.test(line)){
+    let next=i+1,parts=[line];
+    if(/^\d+(?:\.\d+)?\s*(?:kg|g|gm|ml|l|pcs?|pack)\b/i.test(lines[next]??""))parts.push(lines[next++]);
+    if(standalone.test(lines[next]??"")){parts.push(lines[next]);line=parts.join(" ");i=next;}
+  }
+  const m=line.match(/^(.+?)\s+(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)\s*$/i);if(!m)continue;
+  let name=m[1].trim(),q=1;
+  let match=name.match(/\s+[x×]\s*(\d+(?:\.\d+)?)$/i);
+  if(match){q=Number(match[1]);name=name.slice(0,match.index);}
+  else{match=name.match(/^(\d+(?:\.\d+)?)\s*[x×]\s+(.+)$/i);if(match){q=Number(match[1]);name=match[2];}}
+  if(/\b(?:₹|inr|rs\.?)\s*\d/i.test(name))continue; // ambiguous multi-price row
+  const item=receiptItem(name,q,receiptNumber(m[2]));if(item)items.push(item);
+ }
+ return items;
+}
+
+function parseOrderSummary(text){
+ const merchant=detectMerchantName(text),lines=String(text).split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+ const profile=RECEIPT_PROFILES.find(p=>p[1].test(merchant));
+ // Paid/payable beats invoice subtotal and generic total; retailer-specific labels are secondary.
+ const explicit=receiptLabeledAmount(lines,/^(?:amount paid|total paid|grand total|net payable|amount payable|to pay|order total|bill total)\b/i)
+   ?? (profile?receiptLabeledAmount(lines,profile[2]):null)
+   ?? receiptLabeledAmount(lines,/^(?:invoice value|invoice total|total amount|total)\b(?!\s+(?:tax|gst|discount|items|quantity|savings))/i);
+ const table=receiptTable(lines),items=table.length?table:receiptInlineItems(lines);
+ const amount=explicit??items.reduce((n,i)=>n+i.price,0);
+ return {id:uid(),merchant,amount,date:purchaseDate(text),category:dominantCategory(items)??inferCategory(merchant),items,source:"receipt",receipt:receiptMetadata(lines,merchant,items,amount,explicit!==null),createdAt:new Date().toISOString()};
 }
 
 // ─── Duplicate detection ──────────────────────────────────────────────────────
@@ -914,8 +997,13 @@ function itemEditor(item={name:"",quantity:1,price:"",category:"Other"}){
  return '<div class="expense-item"><label>Product<input data-item-name value="'+esc(item.name)+'" placeholder="e.g. Persimmon 500 g"></label><label>Pack count<input data-item-qty type="number" min="0.001" step="any" value="'+esc(item.quantity??1)+'"></label><label>Line total ₹<input data-item-price type="number" min="0.01" step="0.01" value="'+esc(item.price)+'"></label><label>Category<select data-item-cat>'+categoryOptions(item.category)+'</select></label><button type="button" class="secondary" data-remove-item>Remove</button></div>';
 }
 
+function receiptEvidence(tx){
+ const r=tx.receipt;if(!r)return "";
+ const numbers=[["Subtotal",r.subtotal],["Fees",r.fees],["Discount",r.discount],["Tax (may be included)",r.tax]].filter(([,v])=>v!==null&&v!==undefined);
+ return '<div class="receipt-evidence"><p class="eyebrow">Extracted evidence · '+esc(r.adapter)+(r.invoiceNumber?' · '+esc(r.invoiceNumber):'')+'</p>'+numbers.map(([k,v])=>'<p class="eyebrow">'+esc(k)+': '+fmt(v)+'</p>').join("")+(r.warnings||[]).map(w=>'<p class="eyebrow">'+esc(w)+'</p>').join("")+'</div>';
+}
 function expenseEditor(tx,mode){
- return '<form class="expense-editor" data-expense-mode="'+mode+'" data-expense-id="'+esc(tx.id)+'"><div class="expense-fields"><label>Merchant<input required data-merchant value="'+esc(/^unknown$/i.test(tx.merchant||"")?"":tx.merchant)+'" placeholder="Confirm merchant"></label><label>Purchase date<input required type="date" data-date value="'+esc(/^\d{4}-\d{2}-\d{2}$/.test(tx.date||"")?tx.date:"")+'"></label><label>Amount paid ₹<input required data-amount type="number" min="0.01" step="0.01" value="'+esc(tx.amount||"")+'"></label><label>Category<select data-category>'+categoryOptions(tx.category)+'</select></label></div><p class="eyebrow">Enter pack size in product name (e.g. 500 g); quantity is pack count; price is the entire line total.</p><div data-items>'+ (tx.items||[]).map(itemEditor).join("")+'</div><button type="button" data-add-item class="secondary">+ Add item</button><p data-reconcile role="status" class="eyebrow"></p><button type="submit" class="primary">Save expense</button></form>';
+ return '<form class="expense-editor" data-expense-mode="'+mode+'" data-expense-id="'+esc(tx.id)+'"><div class="expense-fields"><label>Merchant<input required data-merchant value="'+esc(/^unknown$/i.test(tx.merchant||"")?"":tx.merchant)+'" placeholder="Confirm merchant"></label><label>Purchase date<input required type="date" data-date value="'+esc(/^\d{4}-\d{2}-\d{2}$/.test(tx.date||"")?tx.date:"")+'"></label><label>Amount paid ₹<input required data-amount type="number" min="0.01" step="0.01" value="'+esc(tx.amount||"")+'"></label><label>Category<select data-category>'+categoryOptions(tx.category)+'</select></label></div>'+receiptEvidence(tx)+'<p class="eyebrow">Enter pack size in product name (e.g. 500 g); quantity is pack count; price is the entire line total.</p><div data-items>'+ (tx.items||[]).map(itemEditor).join("")+'</div><button type="button" data-add-item class="secondary">+ Add item</button><p data-reconcile role="status" class="eyebrow"></p><button type="submit" class="primary">Save expense</button></form>';
 }
 
 function readExpenseForm(form,original){

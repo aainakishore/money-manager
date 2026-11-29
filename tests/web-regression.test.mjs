@@ -33,3 +33,18 @@ test("raw HTML escaping and date validation",()=>{
  assert.equal(run('esc("<img onerror=alert(1)>")'),"&lt;img onerror=alert(1)&gt;");
  assert.ok(run('validateExpense({merchant:"X",amount:2,date:"2026-02-31",items:[]})'));
 });
+
+const fixtures=JSON.parse(readFileSync(new URL("./fixtures/retailer-receipts.json",import.meta.url),"utf8"));
+for(const f of fixtures)test("synthetic retailer fixture "+f.merchant,()=>{
+ const tx=run("parseReceipt("+JSON.stringify(f.text)+")");
+ assert.equal(tx.merchant,f.merchant);assert.equal(tx.date,"2026-11-28");assert.equal(tx.amount,f.amount);
+ assert.equal(tx.items.length,1);assert.equal(tx.items[0].name,f.name);assert.equal(tx.items[0].quantity,f.quantity);assert.equal(tx.items[0].price,f.line);
+ assert.equal(tx.receipt.invoiceNumber,f.id);
+ if(f.fee!==undefined)assert.equal(tx.receipt.fees,f.fee);
+ if(f.discount!==undefined)assert.equal(tx.receipt.discount,f.discount);
+ if(f.tax!==undefined)assert.equal(tx.receipt.tax,f.tax);
+});
+test("unlabeled and ambiguous rows remain uncertain",()=>{
+ const tx=run('parseReceipt("Merchant: Shop\\nTax Invoice\\nProduct 100 200 300\\nGrand Total 300")');
+ assert.equal(tx.items.length,0);assert.ok(tx.receipt.warnings.includes("No reliable item rows found"));
+});

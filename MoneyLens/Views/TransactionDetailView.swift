@@ -80,6 +80,20 @@ struct ExpenseEditor: View {
                 Picker("Expense category", selection: $draft.category) {
                     ForEach(SpendCategory.allCases) { category in Text(category.title).tag(category) }
                 }
+                if let evidence = draft.receipt {
+                    DisclosureGroup("Extracted receipt evidence") {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Profile: \(evidence.adapter)")
+                            if let id = evidence.invoiceNumber { Text("Invoice / order: \(id)") }
+                            if let value = evidence.subtotal { Text("Subtotal: \(AppFormatters.currency(value))") }
+                            if let value = evidence.fees { Text("Fees: \(AppFormatters.currency(value))") }
+                            if let value = evidence.discount { Text("Discount: \(AppFormatters.currency(value))") }
+                            if let value = evidence.tax { Text("Tax (may already be included): \(AppFormatters.currency(value))") }
+                            ForEach(evidence.warnings, id: \.self) { warning in Text(warning).foregroundStyle(.orange) }
+                        }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Text("Extracted evidence is retained as read from the receipt; the reviewed expense above is authoritative.").font(.caption).foregroundStyle(.secondary)
+                }
                 Divider()
                 Text("Items").font(.headline)
                 Text("Include pack size in the name, e.g. Persimmon 500 g. Quantity is pack count. Enter the total paid for the entire line.").font(.caption).foregroundStyle(.secondary)
