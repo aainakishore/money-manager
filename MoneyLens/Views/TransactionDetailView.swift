@@ -77,9 +77,7 @@ struct ExpenseEditor: View {
                 Toggle("Purchase date is correct", isOn: $confirmedDate)
                 Text("Actual amount paid (₹)").font(.subheadline)
                 TextField("Amount", value: $draft.amount, format: .number).keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
-                Picker("Expense category", selection: $draft.category) {
-                    ForEach(SpendCategory.allCases) { category in Text(category.title).tag(category) }
-                }
+                IndiaCategorySelector(category: $draft.category, subcategory: $draft.subcategory)
                 if let evidence = draft.receipt {
                     DisclosureGroup("Extracted receipt evidence") {
                         VStack(alignment: .leading, spacing: 5) {
@@ -107,9 +105,12 @@ struct ExpenseEditor: View {
                             set: { item.unitPrice = $0 / Decimal(max(1, item.quantity)) }
                         ), format: .number)
                         .keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
-                        Picker("Category", selection: $item.category) {
-                            ForEach(SpendCategory.allCases) { category in Text(category.title).tag(category) }
-                        }
+                        IndiaCategorySelector(category: $item.category, subcategory: $item.subcategory)
+                        TextField("Comparison name (optional, no pack size)", text: Binding(
+                            get: { item.productAlias ?? "" },
+                            set: { item.productAlias = $0.isEmpty ? nil : $0 }
+                        )).textFieldStyle(.roundedBorder)
+                        Text("Use the same comparison name for equivalent products across stores. Pack sizes remain separate.").font(.caption).foregroundStyle(.secondary)
                         Button("Remove item", role: .destructive) {
                             let id = item.id
                             draft.items.removeAll { $0.id == id }
@@ -154,5 +155,63 @@ struct ExpenseEditor: View {
             return copy
         }
         onSave(updated)
+    }
+}
+
+
+private struct IndiaCategorySelector: View {
+    @Binding var category: SpendCategory
+    @Binding var subcategory: String?
+    @State private var showPicker = false
+    @State private var search = ""
+    private var groups: [SpendCategory] {
+        SpendCategory.allCases.filter { group in
+            search.isEmpty || group.title.localizedCaseInsensitiveContains(search) || group.subcategories.contains { $0.localizedCaseInsensitiveContains(search) }
+        }
+    }
+    var body: some View {
+        Button {
+            search = ""
+            showPicker = true
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(category.title).font(.subheadline).fontWeight(.medium)
+                    Text(subcategory ?? "Choose subcategory").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+            }
+        }.buttonStyle(.plain)
+        .sheet(isPresented: $showPicker) {
+            NavigationStack {
+                List {
+                    ForEach(groups) { group in
+                        Section(group.title) {
+                            Button("General / unspecified") { choose(group, nil) }
+                            ForEach(group.subcategories.filter { search.isEmpty || group.title.localizedCaseInsensitiveContains(search) || $0.localizedCaseInsensitiveContains(search) }, id: \.self) { sub in
+                                Button {
+                                    choose(group, sub)
+                                } label: {
+                                    HStack {
+                                        Text(sub)
+                                        Spacer()
+                                        if category == group && subcategory == sub { Image(systemName: "checkmark") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .searchable(text: $search, prompt: "Search e.g. FASTag, dal, puja")
+                .navigationTitle("Category & subcategory")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showPicker = false } } }
+            }
+        }
+    }
+    private func choose(_ group: SpendCategory, _ sub: String?) {
+        category = group
+        subcategory = sub
+        showPicker = false
     }
 }

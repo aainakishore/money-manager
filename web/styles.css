@@ -612,3 +612,5 @@ textarea,input,select {font-size:16px;}
  .expense-item label:first-child {grid-column:auto;}
  #orderSearch {max-width:400px;}
 }
+
+.category-fields{display:grid;gap:8px;min-width:0;grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr))}.category-fields label:first-child{grid-column:1/-1}.category-fields select{width:100%;min-width:0}.expense-item{grid-template-columns:repeat(2,minmax(0,1fr))}.subcategory-row span{overflow-wrap:anywhere;min-width:0}.subcategory-row strong{white-space:nowrap}#subcategoryFilter{width:100%;padding:10px;font-size:16px}@media(min-width:700px){.category-fields{grid-template-columns:repeat(3,minmax(0,1fr))}.category-fields label:first-child{grid-column:auto}.expense-item{grid-template-columns:repeat(3,minmax(0,1fr))}.expense-item .category-fields{grid-column:1/-1}}

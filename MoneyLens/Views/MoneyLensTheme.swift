@@ -35,6 +35,7 @@ extension SpendCategory {
         case .transport: .cyan
         case .subscriptions: .purple
         case .other: .gray
+        default: .teal
         }
     }
 }

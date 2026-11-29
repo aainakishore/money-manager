@@ -30,6 +30,7 @@ struct InsightsView: View {
                         .foregroundStyle(MoneyLensTheme.text)
 
                     ProductHistoryCard(histories: store.analyzer.productHistories(for: store.transactions))
+                    IndiaSubcategoryCard(rows: store.analyzer.subcategoryBreakdown(for: store.transactions, containing: store.selectedMonth))
 
                     if !store.unusualSpendAlerts.isEmpty {
                         ForEach(store.unusualSpendAlerts) { alert in
@@ -998,6 +999,10 @@ private struct ProductHistoryCard: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(history.name).fontWeight(.semibold)
+                            if let cheapest = history.purchases.min(by: { $0.price < $1.price }) {
+                                Text("Lowest recorded: \(cheapest.merchant) · \(AppFormatters.currency(cheapest.price)) / \(history.unit)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                             Text("\(history.purchases.count) purchases · \(history.unit)").font(.caption).foregroundStyle(.secondary)
                             if let last = history.purchases.last,
                                let previous = history.purchases.reversed().first(where: { $0.transactionID != last.transactionID }) {
@@ -1008,6 +1013,31 @@ private struct ProductHistoryCard: View {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+
+private struct IndiaSubcategoryCard: View {
+    var rows: [SubcategorySpend]
+    @State private var search = ""
+    var body: some View {
+        MoneyLensCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Subcategory spending · this month").font(.headline)
+                TextField("Search category or subcategory", text: $search).textFieldStyle(.roundedBorder)
+                ForEach(rows.filter { search.isEmpty || ($0.category.title + " " + $0.subcategory).localizedCaseInsensitiveContains(search) }) { row in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(row.subcategory).font(.subheadline)
+                            Text(row.category.title).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(AppFormatters.currency(row.amount))
+                    }
+                }
+                if rows.isEmpty { Text("No spending recorded this month.").font(.caption).foregroundStyle(.secondary) }
             }
         }
     }

@@ -80,6 +80,6 @@ struct TransactionRow: View {
     }
 
     private var rowSubtitle: String {
-        "\(transaction.items.count) items - \(AppFormatters.shortDate.string(from: transaction.date))"
+        "\(transaction.items.count) items · \(transaction.subcategory ?? transaction.category.title) · \(AppFormatters.shortDate.string(from: transaction.date))"
     }
 }

@@ -30,11 +30,16 @@ public struct ReceiptImportParser {
         let extracted = RetailerReceiptEngine.parse(text, merchant: merchant, hasDate: detectedDate != nil)
         let items = extracted.rows.map { row -> LineItem in
             let (category, confidence) = inferCategoryWithConfidence(from: row.name)
-            return LineItem(name: row.name, quantity: row.quantity, unitPrice: row.total / Decimal(row.quantity), category: category, categoryConfidence: confidence)
+            let suggested = SpendCategory.suggestedDetail(for: row.name)
+            return LineItem(name: row.name, quantity: row.quantity, unitPrice: row.total / Decimal(row.quantity), category: category, categoryConfidence: confidence, subcategory: suggested?.category == category ? suggested?.subcategory : nil)
         }
         let amount = extracted.total ?? items.reduce(Decimal.zero) { $0 + $1.total }
         guard amount > 0 else { return nil }
-        return SpendTransaction(date: detectedDate ?? date, merchant: merchant, sourceApp: merchant, paymentApp: detectPaymentApp(in: text), amount: amount, category: dominantCategory(from: items) ?? inferCategory(from: merchant), source: source, items: items, confidence: extracted.evidence.warnings.isEmpty ? 0.9 : 0.5, receipt: extracted.evidence)
+        let category = dominantCategory(from: items) ?? inferCategory(from: merchant)
+        let suggestion = SpendCategory.suggestedDetail(for: merchant)
+        let same = Set(items.filter { $0.category == category }.compactMap(\.subcategory))
+        let subcategory = same.count == 1 ? same.first : (items.isEmpty && suggestion?.category == category ? suggestion?.subcategory : nil)
+        return SpendTransaction(date: detectedDate ?? date, merchant: merchant, sourceApp: merchant, paymentApp: detectPaymentApp(in: text), amount: amount, category: category, source: source, items: items, confidence: extracted.evidence.warnings.isEmpty ? 0.9 : 0.5, receipt: extracted.evidence, subcategory: subcategory)
     }
 
     // MARK: - Format detection
@@ -497,6 +502,7 @@ private func preJoinMultiLineItems(in lines: [String]) -> [String] {
             return (learned, .high)
         }
 
+        if let suggestion = SpendCategory.suggestedDetail(for: text) { return (suggestion.category, .medium) }
         let lower = text.lowercased()
         let rules: [(SpendCategory, [String])] = [
             (.subscriptions, ["netflix", "spotify", "prime video", "disney", "hotstar", "apple tv",
