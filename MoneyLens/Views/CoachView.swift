@@ -79,6 +79,25 @@ struct CoachView: View {
         }
     }
 
+    private var suggestionRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach([
+                    "Weekly average on food",
+                    "Am I on track this month?",
+                    "Why did this month change?",
+                    "Recurring charges"
+                ], id: \.self) { question in
+                    SuggestionChip(text: question) {
+                        input = question
+                    }
+                    .disabled(isSending)
+                }
+            }
+        }
+        .accessibilityLabel("Suggested spending questions")
+    }
+
     private var modeBar: some View {
         HStack(spacing: 8) {
             Text("Mode")

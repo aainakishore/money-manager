@@ -48,7 +48,7 @@ struct UPILinkService {
         return UPIParsedLink(
             payeeAddress: payeeAddress,
             payeeName: name,
-            amount: amountRaw.flatMap(Decimal.init(string:)),
+            amount: amountRaw.flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) },
             note: note,
             transactionRef: ref
         )
