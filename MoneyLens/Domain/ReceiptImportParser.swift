@@ -22,14 +22,19 @@ public struct ReceiptImportParser {
     ) -> SpendTransaction? {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
 
-        switch detectFormat(text) {
-        case .upiPayment:
-            return parseUPIPayment(text: text, source: source, importedAt: date)
-        case .pdfTaxInvoice:
-            return parsePDFTaxInvoice(text: text, source: source, importedAt: date)
-        case .orderSummary:
-            return parseOrderSummary(text: text, source: source, importedAt: date)
+        if detectFormat(text) == .upiPayment, let payment = parseUPIPayment(text: text, source: source, importedAt: date) {
+            return payment
         }
+        let merchant = detectMerchantFromContext(in: text) ?? "Unknown merchant"
+        let detectedDate = detectDate(in: text)
+        let extracted = RetailerReceiptEngine.parse(text, merchant: merchant, hasDate: detectedDate != nil)
+        let items = extracted.rows.map { row -> LineItem in
+            let (category, confidence) = inferCategoryWithConfidence(from: row.name)
+            return LineItem(name: row.name, quantity: row.quantity, unitPrice: row.total / Decimal(row.quantity), category: category, categoryConfidence: confidence)
+        }
+        let amount = extracted.total ?? items.reduce(Decimal.zero) { $0 + $1.total }
+        guard amount > 0 else { return nil }
+        return SpendTransaction(date: detectedDate ?? date, merchant: merchant, sourceApp: merchant, paymentApp: detectPaymentApp(in: text), amount: amount, category: dominantCategory(from: items) ?? inferCategory(from: merchant), source: source, items: items, confidence: extracted.evidence.warnings.isEmpty ? 0.9 : 0.5, receipt: extracted.evidence)
     }
 
     // MARK: - Format detection
@@ -38,7 +43,7 @@ public struct ReceiptImportParser {
         let lower = text.lowercased()
         // UPI: has transaction ID, "completed", and a standalone rupee amount
         if lower.contains("upi transaction id") || lower.contains("upi lite") ||
-           lower.contains("google transaction id") || lower.contains("phonepay") {
+           lower.contains("google transaction id") || lower.contains("phonepay") || lower.contains("phonepe transaction id") {
             return .upiPayment
         }
         // PDF tax invoice: has "tax invoice" + HSN/SAC codes or "invoice value"

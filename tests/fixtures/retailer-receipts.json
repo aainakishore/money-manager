@@ -1,0 +1,88 @@
+[
+  {
+    "merchant": "DMart",
+    "text": "DMart\nInvoice No: DM-101\nInvoice Date: 28/11/2026\nDescription | Qty | Rate | Amount\nPersimmon 500 g | 2 | 50 | 100\nGrand Total 100.00",
+    "amount": 100,
+    "name": "Persimmon 500 g",
+    "quantity": 2,
+    "line": 100,
+    "id": "DM-101"
+  },
+  {
+    "merchant": "Zepto",
+    "text": "Zepto\nOrder ID: Z-102\nOrder Date: 28 Nov 2026\nAvocado\n500 g x 2\n₹120\nDelivery Fee ₹10\nAmount Paid ₹130",
+    "amount": 130,
+    "name": "Avocado 500 g",
+    "quantity": 2,
+    "line": 120,
+    "id": "Z-102",
+    "fee": 10
+  },
+  {
+    "merchant": "Blinkit",
+    "text": "Blink Commerce\nTax Invoice\nInvoice No: BL-103\nInvoice Date: 2026-11-28\nDescription | HSN | Qty | Taxable Value | GST | Total\nMilk 1 L | 0401 | 2 | 100 | 5 | 105\nInvoice Value ₹105",
+    "amount": 105,
+    "name": "Milk 1 L",
+    "quantity": 2,
+    "line": 105,
+    "id": "BL-103"
+  },
+  {
+    "merchant": "MilkBasket",
+    "text": "Milk Basket\nOrder No: MB-104\nPurchase Date: 28 Nov 2026\nMilk 500 ml x2 Rs 60\nTotal Amount ₹60",
+    "amount": 60,
+    "name": "Milk 500 ml",
+    "quantity": 2,
+    "line": 60,
+    "id": "MB-104"
+  },
+  {
+    "merchant": "Instamart",
+    "text": "Swiggy Instamart\nOrder ID: IM-105\nOrder Date: 28 Nov 2026\nEggs 12 pcs x1 ₹90\nHandling Fee ₹5\nCoupon Discount ₹10\nTo Pay ₹85",
+    "amount": 85,
+    "name": "Eggs 12 pcs",
+    "quantity": 1,
+    "line": 90,
+    "id": "IM-105",
+    "fee": 5,
+    "discount": 10
+  },
+  {
+    "merchant": "Amazon",
+    "text": "Amazon\nInvoice Number: AM-106\nInvoice Date: 28 Nov 2026\nItem | Qty | Unit Price | Total\nNotebook | 2 | 40 | 80\nOrder Total ₹80",
+    "amount": 80,
+    "name": "Notebook",
+    "quantity": 2,
+    "line": 80,
+    "id": "AM-106"
+  },
+  {
+    "merchant": "Swiggy",
+    "text": "Swiggy\nOrder ID: SW-107\nOrder Date: 28 Nov 2026\n2 x Paneer Bowl ₹240\nPlatform Fee ₹5\nBill Total ₹245",
+    "amount": 245,
+    "name": "Paneer Bowl",
+    "quantity": 2,
+    "line": 240,
+    "id": "SW-107",
+    "fee": 5
+  },
+  {
+    "merchant": "Zomato",
+    "text": "Zomato\nOrder ID: ZO-108\nOrder Date: 28 Nov 2026\nBiryani x2 ₹300\nGST ₹15\nGrand Total ₹315",
+    "amount": 315,
+    "name": "Biryani",
+    "quantity": 2,
+    "line": 300,
+    "id": "ZO-108",
+    "tax": 15
+  },
+  {
+    "merchant": "Local Mart",
+    "text": "Merchant: Local Mart\nTax Invoice\nInvoice No: LC-109\nInvoice Date: 28 Nov 2026\nProduct | Qty | MRP | Discount | Amount\nRice 1 kg | 2 | 80 | 10 | 150\nTotal ₹150",
+    "amount": 150,
+    "name": "Rice 1 kg",
+    "quantity": 2,
+    "line": 150,
+    "id": "LC-109"
+  }
+]

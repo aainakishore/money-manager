@@ -52,6 +52,7 @@ public struct SpendTransaction: Codable, Hashable, Identifiable {
     public var source: TransactionSource
     public var items: [LineItem]
     public var confidence: Double
+    public var receipt: ReceiptEvidence?
 
     public init(
         id: UUID = UUID(),
@@ -64,7 +65,8 @@ public struct SpendTransaction: Codable, Hashable, Identifiable {
         category: SpendCategory,
         source: TransactionSource,
         items: [LineItem],
-        confidence: Double = 1.0
+        confidence: Double = 1.0,
+        receipt: ReceiptEvidence? = nil
     ) {
         self.id = id
         self.date = date
@@ -77,6 +79,7 @@ public struct SpendTransaction: Codable, Hashable, Identifiable {
         self.source = source
         self.items = items
         self.confidence = confidence
+        self.receipt = receipt
     }
 }
 
@@ -730,4 +733,16 @@ public struct ProductHistory: Hashable, Identifiable {
     public var name: String
     public var unit: String
     public var purchases: [ProductPurchase]
+}
+
+
+/// Immutable extraction evidence; reviewed expense values remain authoritative.
+public struct ReceiptEvidence: Codable, Hashable {
+    public var adapter: String
+    public var invoiceNumber: String?
+    public var subtotal: Decimal?
+    public var fees: Decimal?
+    public var discount: Decimal?
+    public var tax: Decimal?
+    public var warnings: [String]
 }
