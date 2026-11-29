@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build-web.mjs",
-    "preview": "node scripts/preview-web.mjs"
+    "preview": "node scripts/preview-web.mjs",
+    "test": "node --test tests/web-regression.test.mjs"
   }
 }

@@ -1,0 +1,35 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import {readFileSync} from "node:fs";
+import {randomUUID} from "node:crypto";
+const storage=new Map();
+const ctx=vm.createContext({crypto:{randomUUID},localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},alert:()=>{},console});
+const source=readFileSync(new URL("../web/app.js",import.meta.url),"utf8").replace(/\brender\(\);\s*$/,"");
+vm.runInContext(source,ctx);
+const run=s=>vm.runInContext(s,ctx);
+test("retailer, date, line total, no double multiplication",()=>{
+ const tx=run('parseReceipt("DMart\\n28 Nov 2026\\nPersimmon 500 g x2 Rs 100\\nGrand Total Rs 100")');
+ assert.equal(tx.merchant,"DMart");assert.equal(tx.date,"2026-11-28");assert.equal(tx.amount,100);assert.equal(tx.items[0].price,100);assert.equal(tx.items[0].quantity,2);assert.equal(tx.items[0].category,"Groceries");
+});
+test("grand total beats subtotal and unknown date stays unconfirmed",()=>{
+ const tx=run('parseReceipt("Local shop\\nSubtotal Rs 100\\nGrand Total Rs 120")');
+ assert.equal(tx.amount,120);assert.equal(tx.merchant,"");assert.equal(tx.date,"");
+});
+test("chronological cross-retailer comparisons including decreases",()=>{
+ const rows=run('computePriceInsights([{id:"a",merchant:"Zepto",date:"2026-11-29",items:[{name:"Persimmon 500 g",price:150,quantity:1}]},{id:"b",merchant:"DMart",date:"2026-11-28",items:[{name:"Persimmon 250 g",price:100,quantity:1}]}])');
+ assert.equal(rows.length,1);assert.equal(rows[0].prevPrice,400);assert.equal(rows[0].latestPrice,300);assert.equal(rows[0].pct,-25);assert.equal(rows[0].unit,"kg");
+});
+test("unchanged prices and incompatible units",()=>{
+ const rows=run('computePriceInsights([{id:"a",merchant:"Zepto",date:"2026-11-29",items:[{name:"Milk 1L",price:60}]},{id:"b",merchant:"DMart",date:"2026-11-28",items:[{name:"Milk 500 ml",price:30}]},{id:"c",merchant:"DMart",date:"2026-11-27",items:[{name:"Milk 2 pcs",price:99}]}])');
+ assert.equal(rows.length,1);assert.equal(rows[0].pct,0);
+});
+test("empty storage stays empty and category totals reconcile",()=>{
+ storage.set("moneylens.transactions","[]");assert.equal(run("loadTransactions().length"),0);
+ run('state.transactions=[{amount:100,category:"Groceries",items:[{price:80,category:"Groceries"}]},{amount:55,category:"Food",items:[{price:55,category:"Food"}]}]');
+ assert.equal(run("totalsByCategory().reduce((s,i)=>s+i.value,0)"),155);
+});
+test("raw HTML escaping and date validation",()=>{
+ assert.equal(run('esc("<img onerror=alert(1)>")'),"&lt;img onerror=alert(1)&gt;");
+ assert.ok(run('validateExpense({merchant:"X",amount:2,date:"2026-02-31",items:[]})'));
+});
