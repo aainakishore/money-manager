@@ -3,126 +3,142 @@ import SwiftUI
 struct TransactionDetailView: View {
     var transaction: SpendTransaction
     @EnvironmentObject private var store: SpendingStore
-    @State private var editedCategory: SpendCategory
+    @Environment(\.dismiss) private var dismiss
+    @State private var showDelete = false
+    @State private var storageError = false
 
-    init(transaction: SpendTransaction) {
-        self.transaction = transaction
-        _editedCategory = State(initialValue: transaction.category)
-    }
+    private var current: SpendTransaction { store.transaction(for: transaction.id) ?? transaction }
 
     var body: some View {
         MoneyLensScreen {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
+                ExpenseEditor(transaction: current, requireDateConfirmation: false) { updated in
+                    if store.saveReviewedExpense(updated, replacing: true) { dismiss() }
+                    else { storageError = true }
+                }
                 MoneyLensCard {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(AppFormatters.currency(transaction.amount))
-                            .font(.system(size: 30, weight: .bold, design: .rounded))
-                            .foregroundStyle(MoneyLensTheme.text)
-
-                        Text("\(transaction.merchant) - \(AppFormatters.shortDate.string(from: transaction.date))")
-                            .font(.system(size: 11))
-                            .foregroundStyle(MoneyLensTheme.mutedText)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                MoneyLensCard {
-                    VStack(alignment: .leading, spacing: 6) {
-                        MoneyLensSectionLabel(title: "Order items")
-
-                        ForEach(transaction.items) { item in
-                            HStack(alignment: .center, spacing: 9) {
-                                Image(systemName: item.category.symbolName)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(item.category.tint)
-                                    .frame(width: 28, height: 28)
-                                    .background(item.category.tint.opacity(0.14))
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.name)
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(MoneyLensTheme.text)
-                                        .lineLimit(1)
-
-                                    Text("\(item.quantity)x - \(item.category.title)")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(MoneyLensTheme.mutedText)
-                                }
-
-                                Spacer()
-
-                                Text(AppFormatters.currency(item.total))
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(MoneyLensTheme.text)
-                            }
-                            .padding(.vertical, 4)
+                        Text("Source: \(current.source.title)")
+                        Text("Source app: \(current.sourceApp)")
+                        if let payment = current.paymentApp { Text("Payment app: \(payment)") }
+                        NavigationLink("Merchant insights") {
+                            MerchantInsightDetailView(merchant: current.merchant)
                         }
-                    }
-                }
-
-                MoneyLensCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        MoneyLensSectionLabel(title: "Transaction details")
-
-                        HStack {
-                            Text("Category")
-                                .font(.system(size: 11))
-                                .foregroundStyle(MoneyLensTheme.mutedText)
-                            Spacer()
-                            Picker("Category", selection: $editedCategory) {
-                                ForEach(SpendCategory.allCases) { cat in
-                                    Text(cat.title).tag(cat)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .tint(MoneyLensTheme.teal)
-                            .font(.system(size: 11, weight: .semibold))
-                        }
-                        .onChange(of: editedCategory) { _, newValue in
-                            store.updateCategory(id: transaction.id, category: newValue)
-                        }
-
-                        DetailLine(title: "Source app", value: transaction.sourceApp)
-                        DetailLine(title: "Payment app", value: transaction.paymentApp ?? "Unknown")
-                        DetailLine(title: "Import method", value: transaction.source.title)
-                        DetailLine(title: "Confidence", value: "\(Int(transaction.confidence * 100))%")
-
-                        NavigationLink {
-                            MerchantInsightDetailView(merchant: transaction.merchant)
-                        } label: {
-                            HStack {
-                                Text("Merchant insights")
-                                    .font(.system(size: 11, weight: .semibold))
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 10, weight: .semibold))
-                            }
-                            .foregroundStyle(MoneyLensTheme.teal)
-                        }
-                        .padding(.top, 2)
-                    }
+                        Button("Delete expense", role: .destructive) { showDelete = true }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
-        .navigationTitle(transaction.merchant)
+        .navigationTitle("Edit expense")
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("Delete this expense?", isPresented: $showDelete, titleVisibility: .visible) {
+            Button("Delete expense", role: .destructive) {
+                if store.deleteReviewedExpense(id: transaction.id) { dismiss() }
+                else { storageError = true }
+            }
+        }
+        .alert("Could not write to storage", isPresented: $storageError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Your existing expense has not been removed or replaced.")
+        }
     }
 }
 
-private struct DetailLine: View {
-    var title: String
-    var value: String
+/// Shared review UI. Draft changes remain local until the user explicitly saves.
+struct ExpenseEditor: View {
+    @State private var draft: SpendTransaction
+    @State private var confirmedDate: Bool
+    @State private var showMismatch = false
+    var onSave: (SpendTransaction) -> Void
+
+    init(transaction: SpendTransaction, requireDateConfirmation: Bool, onSave: @escaping (SpendTransaction) -> Void) {
+        var initial = transaction
+        if initial.merchant.lowercased().hasPrefix("unknown") { initial.merchant = "" }
+        _draft = State(initialValue: initial)
+        _confirmedDate = State(initialValue: !requireDateConfirmation)
+        self.onSave = onSave
+    }
+
+    private var subtotal: Decimal { draft.items.reduce(.zero) { $0 + $1.total } }
+    private var valid: Bool {
+        !draft.merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !draft.merchant.lowercased().hasPrefix("unknown") &&
+        draft.amount > 0 && confirmedDate &&
+        draft.items.allSatisfy { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.quantity > 0 && $0.unitPrice > 0 }
+    }
 
     var body: some View {
-        HStack {
-            Text(title)
-                .font(.system(size: 11))
-                .foregroundStyle(MoneyLensTheme.mutedText)
-            Spacer()
-            Text(value)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(MoneyLensTheme.text)
+        MoneyLensCard {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Expense details").font(.headline)
+                TextField("Merchant (required)", text: $draft.merchant).textFieldStyle(.roundedBorder)
+                DatePicker("Purchase date", selection: $draft.date, displayedComponents: .date)
+                Toggle("Purchase date is correct", isOn: $confirmedDate)
+                Text("Actual amount paid (₹)").font(.subheadline)
+                TextField("Amount", value: $draft.amount, format: .number).keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                Picker("Expense category", selection: $draft.category) {
+                    ForEach(SpendCategory.allCases) { category in Text(category.title).tag(category) }
+                }
+                Divider()
+                Text("Items").font(.headline)
+                Text("Include pack size in the name, e.g. Persimmon 500 g. Quantity is pack count. Enter the total paid for the entire line.").font(.caption).foregroundStyle(.secondary)
+                ForEach($draft.items) { $item in
+                    VStack(alignment: .leading, spacing: 8) {
+                        TextField("Product name", text: $item.name).textFieldStyle(.roundedBorder)
+                        Stepper("Quantity: \(item.quantity)", value: $item.quantity, in: 1...10000)
+                        Text("Line total (₹)").font(.caption)
+                        TextField("Line total", value: Binding<Decimal>(
+                            get: { item.total },
+                            set: { item.unitPrice = $0 / Decimal(max(1, item.quantity)) }
+                        ), format: .number)
+                        .keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                        Picker("Category", selection: $item.category) {
+                            ForEach(SpendCategory.allCases) { category in Text(category.title).tag(category) }
+                        }
+                        Button("Remove item", role: .destructive) {
+                            let id = item.id
+                            draft.items.removeAll { $0.id == id }
+                        }
+                    }
+                    Divider()
+                }
+                Button {
+                    draft.items.append(LineItem(name: "", quantity: 1, unitPrice: 0, category: draft.category))
+                } label: { Label("Add item", systemImage: "plus.circle") }
+                Text("Item subtotal: \(AppFormatters.currency(subtotal))")
+                Text("Difference (fees / discounts / unitemized): \(AppFormatters.currency(draft.amount - subtotal))")
+                    .font(.caption).foregroundStyle(.secondary)
+                if !valid { Text("Confirm merchant, date and positive amounts before saving.").font(.caption).foregroundStyle(.orange) }
+                Button {
+                    if !draft.items.isEmpty && absDecimal(draft.amount - subtotal) > Decimal(string: "0.01")! {
+                        showMismatch = true
+                    } else { save() }
+                } label: {
+                    Text("Save expense").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PrimaryMoneyLensButtonStyle()).disabled(!valid)
+            }
         }
+        .alert("Item totals differ from amount paid", isPresented: $showMismatch) {
+            Button("Save with difference") { save() }
+            Button("Review again", role: .cancel) {}
+        } message: {
+            Text("Check for missing items, fees or discounts before accepting the difference.")
+        }
+    }
+
+    private func absDecimal(_ value: Decimal) -> Decimal { value < 0 ? -value : value }
+    private func save() {
+        guard valid else { return }
+        var updated = draft
+        updated.merchant = draft.merchant.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.items = draft.items.map { item in
+            var copy = item
+            copy.name = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            copy.categoryConfidence = .high
+            return copy
+        }
+        onSave(updated)
     }
 }

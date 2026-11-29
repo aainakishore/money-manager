@@ -15,8 +15,10 @@ final class SpendingStore: ObservableObject {
 
     // MARK: - Published state
 
+    private var isApplyingPersistedExpense = false
+    private var transactionStorageBlocked = false
     @Published private(set) var transactions: [SpendTransaction] {
-        didSet { save() }
+        didSet { if !isApplyingPersistedExpense { save() } }
     }
 
     @Published private(set) var categoryBudgets: [SpendCategory: Decimal] {
@@ -163,23 +165,19 @@ final class SpendingStore: ObservableObject {
 
     init(analyzer: SpendingAnalyzer = SpendingAnalyzer(calendar: SampleData.calendar)) {
         self.analyzer = analyzer
-        // Load from disk; fall back to sample data on first launch
+        // Load existing transactions; a new installation starts empty.
         let loaded = Self.loadFromDisk()
-        self.transactions = (loaded ?? SampleData.transactions).sorted { $0.date > $1.date }
-        if loaded == nil {
-            // First launch — save the sample data so the file exists
-            save()
-        }
+        self.transactions = (loaded ?? []).sorted { $0.date > $1.date }
+        // Never replace an existing unreadable encrypted file with sample data.
+        transactionStorageBlocked = loaded == nil && FileManager.default.fileExists(atPath: Self.dataURL.path)
 
-        self.categoryBudgets = Self.loadBudgetsFromDisk() ?? [
+        let loadedBudgets = Self.loadBudgetsFromDisk()
+        self.categoryBudgets = loadedBudgets ?? [
             .foodDelivery: 4000,
             .groceries: 9000,
             .shopping: 6000,
             .subscriptions: 1500
         ]
-        if Self.loadBudgetsFromDisk() == nil {
-            saveBudgets()
-        }
 
         self.subscriptionActions = Self.loadSubscriptionActionsFromDisk() ?? [:]
         self.ignoredDedupePairs = Self.loadIgnoredDedupePairsFromDisk() ?? []
@@ -192,6 +190,12 @@ final class SpendingStore: ObservableObject {
         self.consentLedger = Self.loadConsentLedgerFromDisk() ?? []
         self.auditEvents = Self.loadAuditEventsFromDisk() ?? []
         self.corporateActions = Self.loadCorporateActionsFromDisk() ?? []
+
+        // All stored properties must be initialized before calling instance methods.
+        // Only create defaults for a missing file; preserve unreadable existing data.
+        if loadedBudgets == nil && !FileManager.default.fileExists(atPath: Self.budgetURL.path) {
+            saveBudgets()
+        }
     }
 
     // MARK: - Computed analytics
@@ -502,6 +506,41 @@ final class SpendingStore: ObservableObject {
 
     // MARK: - Mutations
 
+    /// Write the whole next snapshot atomically before publishing changes.
+    private func persistReviewedExpenses(_ next: [SpendTransaction]) -> Bool {
+        guard !transactionStorageBlocked else { return false }
+        do {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let data = try encoder.encode(next)
+            let encrypted = try SecureStorageService.encrypt(data)
+            try encrypted.write(to: Self.dataURL, options: .atomic)
+            isApplyingPersistedExpense = true
+            transactions = next
+            isApplyingPersistedExpense = false
+            return true
+        } catch { return false }
+    }
+
+    func saveReviewedExpense(_ transaction: SpendTransaction, replacing: Bool = false) -> Bool {
+        var next = transactions
+        if replacing {
+            guard let index = next.firstIndex(where: { $0.id == transaction.id }) else { return false }
+            next[index] = transaction
+        } else {
+            guard !next.contains(where: { $0.id == transaction.id }) else { return false }
+            next.append(transaction)
+        }
+        next.sort { $0.date > $1.date }
+        guard persistReviewedExpenses(next) else { return false }
+        if !replacing && transaction.source != .upiDeepLink { reconcilePendingPayments(with: transaction) }
+        return true
+    }
+
+    func deleteReviewedExpense(id: UUID) -> Bool {
+        persistReviewedExpenses(transactions.filter { $0.id != id })
+    }
+
     func add(_ transaction: SpendTransaction) {
         transactions.insert(transaction, at: 0)
         transactions.sort { $0.date > $1.date }
@@ -522,7 +561,7 @@ final class SpendingStore: ObservableObject {
     }
 
     func paymentQueue(includeConfirmed: Bool = true, sortByRisk: Bool = false) -> [PendingPaymentQueueItem] {
-        let queue = paymentConfirmations.compactMap { key, meta in
+        let queue: [PendingPaymentQueueItem] = paymentConfirmations.compactMap { key, meta -> PendingPaymentQueueItem? in
             if !includeConfirmed && meta.state == .confirmed {
                 return nil
             }
@@ -663,6 +702,7 @@ final class SpendingStore: ObservableObject {
     // MARK: - Disk I/O
 
     private func save() {
+        guard !transactionStorageBlocked else { return }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = .prettyPrinted

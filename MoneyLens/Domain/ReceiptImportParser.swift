@@ -94,7 +94,7 @@ public struct ReceiptImportParser {
     // MARK: - PDF Tax Invoice parser (Blinkit / Zomato GST invoices)
 
     private func parsePDFTaxInvoice(text: String, source: TransactionSource, importedAt date: Date) -> SpendTransaction? {
-        let merchant = detectMerchant(in: text) ?? "Unknown merchant"
+        let merchant = detectMerchantFromContext(in: text) ?? "Unknown merchant"
         let paymentApp = detectPaymentApp(in: text)
         let detectedDate = detectDate(in: text) ?? date
 
@@ -103,7 +103,8 @@ public struct ReceiptImportParser {
         guard amount > .zero else { return nil }
 
         // Items: numbered lines from GST tables "1. Item name ... finalPrice"
-        let items = parsePDFItems(from: text, invoiceTotal: amount)
+        let tableItems = parsePDFItems(from: text, invoiceTotal: amount)
+        let items = tableItems.isEmpty ? parseOrderItems(from: text.components(separatedBy: .newlines)) : tableItems
 
         let category = dominantCategory(from: items) ?? inferCategory(from: merchant)
         let confidence = items.isEmpty ? 0.60 : min(0.92, 0.70 + Double(items.count) * 0.04)
@@ -122,6 +123,7 @@ public struct ReceiptImportParser {
     }
 
     private func detectPDFTotal(in text: String) -> Decimal? {
+        if let total = detectOrderTotal(in: text.components(separatedBy: .newlines)) { return total }
         // Try "Invoice Value X\nHandling Fee Y\nZ" pattern (Blinkit seller invoices)
         if let match = text.range(of: #"Invoice Value\s+([\d,]+(?:\.\d{1,2})?)"#, options: [.regularExpression, .caseInsensitive]) {
             let num = String(text[match]).replacingOccurrences(of: #"Invoice Value\s+"#, with: "", options: .regularExpression).replacingOccurrences(of: ",", with: "")
@@ -169,7 +171,7 @@ public struct ReceiptImportParser {
                let priceRange = Range(match.range(at: 2), in: trimmed) {
                 let name = String(trimmed[nameRange]).trimmingCharacters(in: .whitespaces)
                 let price = Decimal(string: String(trimmed[priceRange])) ?? .zero
-                if name.count >= 3 && price > 0 && price < invoiceTotal {
+                if name.count >= 3 && price > 0 && price <= invoiceTotal {
                     let (category, confidence) = inferCategoryWithConfidence(from: name)
                     items.append(LineItem(name: name, quantity: 1, unitPrice: price,
                                          category: category, categoryConfidence: confidence))
@@ -190,7 +192,7 @@ public struct ReceiptImportParser {
 
         guard !lines.isEmpty else { return nil }
 
-        let merchant = detectMerchantFromContext(in: text) ?? lines.first ?? "Unknown merchant"
+        let merchant = detectMerchantFromContext(in: text) ?? "Unknown merchant"
         let paymentApp = detectPaymentApp(in: text)
         var items = parseOrderItems(from: lines)
         if items.isEmpty, merchant == "Amazon" {
@@ -246,18 +248,21 @@ public struct ReceiptImportParser {
     }
 
     private func detectOrderTotal(in lines: [String]) -> Decimal? {
-        // Extended keyword list including "bill total" (Swiggy) and "invoice value"
-        let totalKeywords = [
-            "grand total", "bill total", "order total", "total paid",
-            "amount paid", "amount due", "net payable", "invoice value", "paid", "total"
+        let priorities = [
+            #"(?i)^(?:grand total|bill total|order total|total paid|total payable|amount paid|amount payable|amount due|net payable)\b"#,
+            #"(?i)^invoice (?:value|total)\b"#,
+            #"(?i)^total\b(?!\s+(?:tax|gst|discount|items|quantity))"#
         ]
-
-        for line in lines.reversed() {
-            let lower = line.lowercased()
-            guard totalKeywords.contains(where: { lower.contains($0) }) else { continue }
-            // Grab the last number on this line (handles "Bill Total ₹602.00")
-            if let amount = extractAmounts(from: line).last {
-                return amount
+        for pattern in priorities {
+            for index in lines.indices.reversed() {
+                let line = lines[index].trimmingCharacters(in: .whitespacesAndNewlines)
+                guard line.range(of: pattern, options: .regularExpression) != nil else { continue }
+                if let amount = extractAmounts(from: line).last { return amount }
+                if index + 1 < lines.count {
+                    let next = lines[index + 1].trimmingCharacters(in: .whitespaces)
+                    if next.range(of: #"(?i)^(?:₹|rs\.?|inr)?\s*[\d,]+(?:\.\d{1,2})?$"#, options: .regularExpression) != nil,
+                       let amount = extractAmounts(from: next).last { return amount }
+                }
             }
         }
         return nil
@@ -267,6 +272,7 @@ public struct ReceiptImportParser {
         lines.compactMap { line in
             let lower = line.lowercased()
             guard shouldTreatAsOrderItem(line: lower),
+                  line.range(of: #"(?i)(?:₹|rs\.?|inr)\s*\d"#, options: .regularExpression) != nil,
                   let amount = extractAmounts(from: line).last else { return nil }
 
             let quantity = extractQuantity(from: line)
@@ -274,7 +280,8 @@ public struct ReceiptImportParser {
             guard name.count >= 3 else { return nil }
 
             let (category, confidence) = inferCategoryWithConfidence(from: name)
-            return LineItem(name: name, quantity: quantity, unitPrice: amount,
+            // Receipt rows normally end with the line total; review ambiguous prices before saving.
+            return LineItem(name: name, quantity: quantity, unitPrice: amount / Decimal(quantity),
                             category: category, categoryConfidence: confidence)
         }
     }
@@ -295,6 +302,11 @@ public struct ReceiptImportParser {
 private func detectMerchant(in text: String) -> String? {
     let lower = text.lowercased()
     let merchants: [(display: String, signals: [String])] = [
+        ("DMart", ["dmart", "d-mart", "avenue supermarts"]),
+        ("Instamart", ["instamart"]),
+        ("MilkBasket", ["milkbasket", "milk basket"]),
+        ("BigBasket", ["bigbasket", "big basket"]),
+        ("JioMart", ["jiomart", "jio mart"]),
         ("Amazon",  ["amazon"]),
         ("Blinkit", ["blinkit", "blink commerce"]),  // ← covers Blink Commerce PDFs
         ("Swiggy",  ["swiggy"]),
@@ -313,15 +325,22 @@ private func detectMerchant(in text: String) -> String? {
     /// Extended merchant detection that uses platform-context hints for restaurant orders
     private func detectMerchantFromContext(in text: String) -> String? {
         if let direct = detectMerchant(in: text) { return direct }
+        if let range = text.range(of: #"(?im)^(?:merchant|seller|sold by|store|business name|payee)\s*:\s*[^\n]+"#, options: .regularExpression) {
+            let line = String(text[range])
+            if let colon = line.firstIndex(of: ":") {
+                let name = line[line.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { return name }
+            }
+        }
         let lower = text.lowercased()
         // Swiggy-specific signals
         if lower.contains("luckybite") || lower.contains("swiggy one") ||
-           lower.contains("swiggy bolt") || lower.contains("bill total") {
+           lower.contains("swiggy bolt") {
             return "Swiggy"
         }
         // Zomato/Eternal signals
         if lower.contains("eternal") || lower.contains("zomato gold") ||
-           lower.contains("getoff") || lower.contains("amznpay") {
+           lower.contains("zomato pro") {
             return "Zomato"
         }
         return nil
@@ -356,7 +375,7 @@ private func detectMerchant(in text: String) -> String? {
 /// so the standard per-line parser can capture them.
 private func preJoinMultiLineItems(in lines: [String]) -> [String] {
     let sizePattern = try? NSRegularExpression(
-        pattern: #"^\d[\s.]*(?:g|kg|ml|l|pcs?|pc|pack|nos)\s"#,
+        pattern: #"^\d+(?:\.\d+)?\s*(?:kg|g|ml|l|pcs?|pack|nos)\b"#,
         options: .caseInsensitive
     )
     let pricePattern = try? NSRegularExpression(
@@ -382,7 +401,7 @@ private func preJoinMultiLineItems(in lines: [String]) -> [String] {
         }
         // If the next line is a standalone price, join it
         if i + offset < lines.count, matches(pricePattern, lines[i + offset]) {
-            result.append("\(line) \(lines[i + offset])")
+            result.append(([line] + Array(lines[(i + 1)...(i + offset)])).joined(separator: " "))
             i += offset + 1
             continue
         }
@@ -425,10 +444,34 @@ private func preJoinMultiLineItems(in lines: [String]) -> [String] {
             }
     }
 
+    public func detectedPurchaseDate(in text: String) -> Date? {
+        detectDate(in: text)
+    }
+
     private func detectDate(in text: String) -> Date? {
-        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue)
-        let range = NSRange(text.startIndex..., in: text)
-        return detector?.matches(in: text, range: range).compactMap(\.date).first
+        let lines = text.components(separatedBy: .newlines)
+        let ordered = lines.filter { $0.range(of: #"(?i)\b(?:invoice|order|purchase|transaction|payment)\s*date\b"#, options: .regularExpression) != nil } + lines
+        let formats: [(String, [String])] = [
+            (#"\b\d{4}-\d{1,2}-\d{1,2}\b"#, ["yyyy-M-d"]),
+            (#"\b\d{1,2}[/-]\d{1,2}[/-]\d{4}\b"#, ["d/M/yyyy", "d-M-yyyy"]),
+            (#"(?i)\b\d{1,2}\s+[a-z]{3,9}\s+\d{4}\b"#, ["d MMM yyyy", "d MMMM yyyy"]),
+            (#"(?i)\b[a-z]{3,9}\s+\d{1,2},?\s+\d{4}\b"#, ["MMM d yyyy", "MMMM d yyyy", "MMM d, yyyy", "MMMM d, yyyy"])
+        ]
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_IN")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.isLenient = false
+        for line in ordered {
+            for (pattern, candidates) in formats {
+                guard let range = line.range(of: pattern, options: .regularExpression) else { continue }
+                for format in candidates {
+                    formatter.dateFormat = format
+                    if let date = formatter.date(from: String(line[range])) { return date }
+                }
+            }
+        }
+        return nil
     }
 
     private func dominantCategory(from items: [LineItem]) -> SpendCategory? {
@@ -474,7 +517,7 @@ private func preJoinMultiLineItems(in lines: [String]) -> [String] {
                               "restaurant", "cafe", "bakery", "meal", "thali", "snack",
                               "chocolate", "biscuit", "cookie", "chips", "popcorn", "candy",
                               "ice cream", "cake", "pastry", "dessert"]),
-            (.groceries,     ["blinkit", "zepto", "bigbasket", "jiomart", "milk", "curd", "yogurt",
+            (.groceries,     ["dmart", "instamart", "milkbasket", "persimmon", "avocado", "blinkit", "zepto", "bigbasket", "jiomart", "milk", "curd", "yogurt",
                               "butter", "ghee", "cheese", "bread", "egg", "atta", "flour", "rice",
                               "dal", "pulses", "lentil", "salt", "sugar", "oil", "mustard", "vinegar",
                               "sauce", "ketchup", "pickle", "jam", "honey", "onion", "potato",

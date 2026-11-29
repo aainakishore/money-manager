@@ -25,11 +25,16 @@ public struct SpendingAnalyzer {
         }
 
         let itemTotals = monthTransactions.reduce(into: [SpendCategory: Decimal]()) { result, transaction in
-            if transaction.items.isEmpty {
+            let items = transaction.items.filter { $0.total > 0 }
+            let subtotal = items.reduce(Decimal.zero) { $0 + $1.total }
+            if subtotal > transaction.amount || items.isEmpty {
                 result[transaction.category, default: .zero] += transaction.amount
             } else {
-                for item in transaction.items {
+                for item in items {
                     result[item.category, default: .zero] += item.total
+                }
+                if transaction.amount > subtotal {
+                    result[transaction.category, default: .zero] += transaction.amount - subtotal
                 }
             }
         }
@@ -55,48 +60,66 @@ public struct SpendingAnalyzer {
             .sorted { $0.amount > $1.amount }
     }
 
+    public func productHistories(for transactions: [SpendTransaction]) -> [ProductHistory] {
+        let pattern = try? NSRegularExpression(pattern: #"(?i)\s*(\d+(?:\.\d+)?)\s*(kg|g|gm|grams?|ml|l|litres?|pcs?|pieces?|pack)\s*$"#)
+        var groups: [String: ProductHistory] = [:]
+        for transaction in transactions where transaction.currencyCode == "INR" {
+            for item in transaction.items where item.quantity > 0 && item.unitPrice > 0 {
+                let raw = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !raw.isEmpty, !raw.lowercased().hasPrefix("payment to"), transaction.source != .paymentNotification, transaction.source != .upiDeepLink, transaction.source != .bankFeed else { continue }
+                var name = raw
+                var unit = "recorded pack (size unconfirmed)"
+                var size: Decimal = 1
+                if let match = pattern?.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)),
+                   let qtyRange = Range(match.range(at: 1), in: raw),
+                   let unitRange = Range(match.range(at: 2), in: raw),
+                   let whole = Range(match.range, in: raw),
+                   let amount = Decimal(string: String(raw[qtyRange]), locale: Locale(identifier: "en_US_POSIX")), amount > 0 {
+                    size = amount
+                    name = raw[..<whole.lowerBound].trimmingCharacters(in: .whitespaces)
+                    switch raw[unitRange].lowercased() {
+                    case "g", "gm", "gram", "grams": unit = "kg"; size /= 1000
+                    case "kg": unit = "kg"
+                    case "ml": unit = "L"; size /= 1000
+                    case "l", "litre", "litres": unit = "L"
+                    case "pack": unit = "pack"
+                    default: unit = "pc"
+                    }
+                }
+                let normalized = name.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                guard !normalized.isEmpty else { continue }
+                let key = "\(normalized)|\(unit)"
+                let purchase = ProductPurchase(id: item.id, transactionID: transaction.id, merchant: transaction.merchant, date: transaction.date, price: item.unitPrice / size)
+                if groups[key] == nil {
+                    groups[key] = ProductHistory(id: key, name: name, unit: unit, purchases: [])
+                }
+                groups[key]?.purchases.append(purchase)
+            }
+        }
+        return groups.values.compactMap { history in
+            guard Set(history.purchases.map(\.transactionID)).count >= 2 else { return nil }
+            var copy = history
+            copy.purchases.sort {
+                if $0.date == $1.date { return $0.id.uuidString < $1.id.uuidString }
+                return $0.date < $1.date
+            }
+            return copy
+        }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Kept for existing callers that explicitly want price increases.
     public func priceIncreaseInsights(
         for transactions: [SpendTransaction],
         minimumPercentageIncrease: Decimal = 10
     ) -> [PriceChangeInsight] {
-        let itemEvents = transactions.flatMap { transaction in
-            transaction.items.map { item in
-                ItemPriceEvent(
-                    normalizedName: item.normalizedName,
-                    displayName: item.name,
-                    merchant: transaction.merchant,
-                    unitPrice: item.unitPrice,
-                    date: transaction.date
-                )
-            }
-        }
-
-        let grouped = Dictionary(grouping: itemEvents) { event in
-            "\(event.merchant)|\(event.normalizedName)"
-        }
-
-        return grouped.compactMap { _, events in
-            let ordered = events.sorted { $0.date < $1.date }
-            guard ordered.count >= 2,
-                  let previous = ordered.dropLast().last,
-                  let latest = ordered.last,
-                  previous.unitPrice > .zero else {
-                return nil
-            }
-
-            let percentageChange = ((latest.unitPrice - previous.unitPrice) / previous.unitPrice) * 100
-            guard percentageChange >= minimumPercentageIncrease else { return nil }
-
-            return PriceChangeInsight(
-                itemName: latest.displayName,
-                merchant: latest.merchant,
-                previousPrice: previous.unitPrice,
-                latestPrice: latest.unitPrice,
-                percentageChange: percentageChange,
-                latestDate: latest.date
-            )
-        }
-        .sorted { $0.percentageChange > $1.percentageChange }
+        productHistories(for: transactions).compactMap { history in
+            guard let latest = history.purchases.last,
+                  let previous = history.purchases.reversed().first(where: { $0.transactionID != latest.transactionID }),
+                  previous.price > 0 else { return nil }
+            let pct = (latest.price - previous.price) / previous.price * 100
+            guard pct >= minimumPercentageIncrease else { return nil }
+            return PriceChangeInsight(itemName: history.name, merchant: latest.merchant, previousPrice: previous.price, latestPrice: latest.price, percentageChange: pct, latestDate: latest.date)
+        }.sorted { $0.percentageChange > $1.percentageChange }
     }
 
     public func monthOverMonthCategoryDeltas(

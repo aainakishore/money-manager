@@ -714,3 +714,20 @@ public enum CategoryConfidence: String, Codable {
     case medium  // heuristic keyword list
     case low     // no match — needs user review
 }
+
+
+/// A comparable, dated purchase. Measured quantities are normalized to kg/L/pc.
+public struct ProductPurchase: Hashable, Identifiable {
+    public var id: UUID
+    public var transactionID: UUID
+    public var merchant: String
+    public var date: Date
+    public var price: Decimal
+}
+
+public struct ProductHistory: Hashable, Identifiable {
+    public var id: String
+    public var name: String
+    public var unit: String
+    public var purchases: [ProductPurchase]
+}
