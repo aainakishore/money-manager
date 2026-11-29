@@ -1,4 +1,7 @@
 import SwiftUI
+import PhotosUI
+import UIKit
+import ImageIO
 
 struct TransactionDetailView: View {
     var transaction: SpendTransaction
@@ -12,6 +15,7 @@ struct TransactionDetailView: View {
     var body: some View {
         MoneyLensScreen {
             VStack(alignment: .leading, spacing: 12) {
+                MerchantIconEditor(merchant: current.merchant, category: current.category)
                 ExpenseEditor(transaction: current, requireDateConfirmation: false) { updated in
                     if store.saveReviewedExpense(updated, replacing: true) { dismiss() }
                     else { storageError = true }
@@ -164,14 +168,21 @@ private struct IndiaCategorySelector: View {
     @Binding var subcategory: String?
     @State private var showPicker = false
     @State private var search = ""
+    @EnvironmentObject private var store: SpendingStore
+    @State private var newName = ""
+    @State private var newParent: SpendCategory = .other
+    @State private var creationError = ""
     private var groups: [SpendCategory] {
         SpendCategory.allCases.filter { group in
-            search.isEmpty || group.title.localizedCaseInsensitiveContains(search) || group.subcategories.contains { $0.localizedCaseInsensitiveContains(search) }
+            search.isEmpty || group.title.localizedCaseInsensitiveContains(search) || store.subcategories(for: group).contains { $0.localizedCaseInsensitiveContains(search) }
         }
     }
     var body: some View {
         Button {
             search = ""
+            newName = ""
+            newParent = category
+            creationError = ""
             showPicker = true
         } label: {
             HStack {
@@ -186,10 +197,21 @@ private struct IndiaCategorySelector: View {
         .sheet(isPresented: $showPicker) {
             NavigationStack {
                 List {
+                    Section("Custom category label") {
+                        Picker("Parent category", selection: $newParent) {
+                            ForEach(SpendCategory.allCases) { group in Text(group.title).tag(group) }
+                        }
+                        TextField("New subcategory name", text: $newName)
+                        Button("Create and select") {
+                            do { let created = try store.addCustomSubcategory(newName, under: newParent); choose(newParent, created) }
+                            catch { creationError = error.localizedDescription }
+                        }.disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if !creationError.isEmpty { Text(creationError).foregroundStyle(.orange).font(.caption) }
+                    }
                     ForEach(groups) { group in
                         Section(group.title) {
                             Button("General / unspecified") { choose(group, nil) }
-                            ForEach(group.subcategories.filter { search.isEmpty || group.title.localizedCaseInsensitiveContains(search) || $0.localizedCaseInsensitiveContains(search) }, id: \.self) { sub in
+                            ForEach(store.subcategories(for: group).filter { search.isEmpty || group.title.localizedCaseInsensitiveContains(search) || $0.localizedCaseInsensitiveContains(search) }, id: \.self) { sub in
                                 Button {
                                     choose(group, sub)
                                 } label: {
@@ -213,5 +235,87 @@ private struct IndiaCategorySelector: View {
         category = group
         subcategory = sub
         showPicker = false
+    }
+}
+
+
+/// A picked image is downsampled and center-cropped locally. Only the tiny JPEG is stored.
+private struct MerchantIconEditor: View {
+    var merchant: String
+    var category: SpendCategory
+    @EnvironmentObject private var store: SpendingStore
+    @State private var selection: PhotosPickerItem?
+    @State private var preview: Data?
+    @State private var status = ""
+    @State private var busy = false
+
+    var body: some View {
+        MoneyLensCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    if let preview, let image = UIImage(data: preview) {
+                        Image(uiImage: image).resizable().scaledToFill().frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 12))
+                    } else { MerchantIconView(merchant: merchant, category: category, size: 56) }
+                    VStack(alignment: .leading) {
+                        Text("Merchant icon").font(.headline)
+                        Text(merchant).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                PhotosPicker(selection: $selection, matching: .images) { Label("Choose logo from Photos", systemImage: "photo") }.disabled(busy)
+                if preview != nil {
+                    Button("Save icon for this merchant") {
+                        do { try store.saveMerchantIcon(preview, for: merchant); preview = nil; status = "Icon saved." }
+                        catch { status = error.localizedDescription }
+                    }
+                    Button("Discard preview") { preview = nil }
+                }
+                if store.merchantIcon(for: merchant) != nil {
+                    Button("Remove custom icon", role: .destructive) {
+                        do { try store.saveMerchantIcon(nil, for: merchant); preview = nil; status = "Default icon restored." }
+                        catch { status = error.localizedDescription }
+                    }
+                }
+                Text("Center crop preview. Applies to existing and future purchases with the same merchant name.").font(.caption).foregroundStyle(.secondary)
+                if !status.isEmpty { Text(status).font(.caption) }
+            }
+        }
+        .onChange(of: selection) { _, item in
+            guard let item else { return }
+            Task { @MainActor in
+                busy = true
+                defer { busy = false; selection = nil }
+                do {
+                    guard let data = try await item.loadTransferable(type: Data.self), let thumbnail = Self.iconData(data) else {
+                        status = "Image could not be read. Choose a different photo."
+                        return
+                    }
+                    preview = thumbnail
+                    status = "Review crop before saving."
+                } catch { status = error.localizedDescription }
+            }
+        }
+    }
+
+    private static func iconData(_ data: Data) -> Data? {
+        guard data.count <= 25_000_000,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 512
+              ] as CFDictionary) else { return nil }
+        let uiImage = UIImage(cgImage: image)
+        let size: CGFloat = 160
+        let scale = max(size / uiImage.size.width, size / uiImage.size.height)
+        let width = uiImage.size.width * scale, height = uiImage.size.height * scale
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let output = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: size, height: size))
+            uiImage.draw(in: CGRect(x: (size - width) / 2, y: (size - height) / 2, width: width, height: height))
+        }
+        return output.jpegData(compressionQuality: 0.8)
     }
 }
