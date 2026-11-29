@@ -222,6 +222,19 @@ private struct QuickLinksCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 MoneyLensSectionLabel(title: "Tools")
                 NavigationLink {
+                    SourcesView()
+                } label: {
+                    HStack {
+                        Label("Sources, sync & backups", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 12, weight: .semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10))
+                    }
+                    .foregroundStyle(MoneyLensTheme.teal)
+                }
+
+                NavigationLink {
                     PortfolioView()
                 } label: {
                     HStack {
