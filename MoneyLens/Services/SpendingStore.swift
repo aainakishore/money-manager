@@ -557,7 +557,7 @@ final class SpendingStore: ObservableObject {
     }
 
     func paymentQueue(includeConfirmed: Bool = true, sortByRisk: Bool = false) -> [PendingPaymentQueueItem] {
-        let queue = paymentConfirmations.compactMap { key, meta in
+        let queue: [PendingPaymentQueueItem] = paymentConfirmations.compactMap { key, meta -> PendingPaymentQueueItem? in
             if !includeConfirmed && meta.state == .confirmed {
                 return nil
             }
