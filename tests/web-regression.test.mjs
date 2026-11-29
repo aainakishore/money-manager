@@ -64,3 +64,25 @@ test("subcategory totals reconcile and aliases preserve unit distinctions",()=>{
  const history=run('computePriceInsights([{id:"1",merchant:"DMart",date:"2026-11-28",items:[{name:"Amarphal 500 g",productAlias:"Persimmon",price:100}]},{id:"2",merchant:"Zepto",date:"2026-11-29",items:[{name:"Persimmon 250 g",productAlias:"Persimmon",price:60}]},{id:"3",merchant:"DMart",date:"2026-11-29",items:[{name:"Persimmon 2 pcs",productAlias:"Persimmon",price:20}]}])');
  assert.equal(history.length,1);assert.equal(history[0].latestPrice,240);
 });
+
+test("merchant key and icon registry are scoped and reject unsafe URLs",()=>{
+ assert.equal(run('merchantKey("  DMaRT   Store ")'),"dmart store");
+ assert.equal(run('validIcon("data:image/svg+xml;base64,abc=")'),false);
+ run('setMerchantIcon("DMart","data:image/jpeg;base64,YWJj")');
+ assert.equal(run('merchantIcon(" dmart ")'),"data:image/jpeg;base64,YWJj");
+ assert.equal(run('merchantIcon("Zepto")'),"");
+ run('setMerchantIcon("DMart",null)');
+ assert.equal(run('merchantIcon("DMart")'),"");
+});
+test("custom subcategories are reusable and duplicate-safe",()=>{
+ run('addCustomSubcategory("Groceries","Regional millet")');
+ run('addCustomSubcategory("Groceries","regional millet")');
+ assert.equal(run('categoryMeta("Groceries").subs.filter(s=>s==="Regional millet").length'),1);
+});
+test("expense filters include item category, alias, invoice and date",()=>{
+ const tx={date:"2026-11-28",merchant:"DMart",category:"Groceries",receipt:{invoiceNumber:"DM-101"},items:[{name:"Amarphal",productAlias:"Persimmon",category:"Food",subcategory:"Fresh fruits"}]};
+ const match=f=>run("expenseMatches("+JSON.stringify(tx)+","+JSON.stringify(f)+")");
+ assert.equal(match({search:"persimmon dm-101",category:"Food",from:"2026-11-28",to:"2026-11-28"}),true);
+ assert.equal(match({category:"Medical"}),false);
+ assert.equal(match({from:"2026-11-29"}),false);
+});

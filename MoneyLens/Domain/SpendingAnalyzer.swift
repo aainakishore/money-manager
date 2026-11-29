@@ -493,3 +493,20 @@ private struct ItemPriceEvent {
     var unitPrice: Decimal
     var date: Date
 }
+
+
+/// Shared query rules used by the expense browser. Filtering never mutates records.
+public enum ExpenseQuery {
+    public static func merchantKey(_ value: String) -> String {
+        value.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    public static func matches(_ tx: SpendTransaction, search: String = "", category: SpendCategory? = nil, start: Date? = nil, endExclusive: Date? = nil) -> Bool {
+        if let start, tx.date < start { return false }
+        if let endExclusive, tx.date >= endExclusive { return false }
+        if let category, tx.category != category && !tx.items.contains(where: { $0.category == category }) { return false }
+        let terms = search.lowercased().split(whereSeparator: \.isWhitespace)
+        let text = ([tx.merchant, tx.category.title, tx.subcategory ?? "", tx.receipt?.invoiceNumber ?? ""] + tx.items.flatMap { [$0.name, $0.productAlias ?? "", $0.category.title, $0.subcategory ?? ""] }).joined(separator: " ").lowercased()
+        return terms.allSatisfy { text.contains($0) }
+    }
+}

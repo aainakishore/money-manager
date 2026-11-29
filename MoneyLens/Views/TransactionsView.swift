@@ -1,32 +1,58 @@
 import SwiftUI
+import UIKit
 
 struct TransactionsView: View {
     @EnvironmentObject private var store: SpendingStore
-
+    @State private var search = ""
+    @State private var category: SpendCategory?
+    @State private var period = "All time"
+    @State private var sort = "Newest"
+    private var filtered: [SpendTransaction] {
+        let calendar = Calendar.current
+        let now = Date()
+        let start: Date? = period == "This month" ? calendar.dateInterval(of: .month, for: now)?.start : period == "Last 30 days" ? calendar.date(byAdding: .day, value: -29, to: calendar.startOfDay(for: now)) : nil
+        let end: Date? = period == "All time" ? nil : calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
+        let rows = store.transactions.filter { ExpenseQuery.matches($0, search: search, category: category, start: start, endExclusive: end) }
+        return rows.sorted {
+            switch sort {
+            case "Oldest": return $0.date < $1.date
+            case "Highest amount": return $0.amount > $1.amount
+            case "Lowest amount": return $0.amount < $1.amount
+            default: return $0.date > $1.date
+            }
+        }
+    }
     var body: some View {
         NavigationStack {
             MoneyLensScreen {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Itemized orders")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(MoneyLensTheme.text)
-
                     MoneyLensCard {
-                        VStack(spacing: 0) {
-                            ForEach(store.transactions) { transaction in
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextField("Merchant, item, category, invoice...", text: $search).textFieldStyle(.roundedBorder)
+                            Picker("Category", selection: $category) {
+                                Text("All categories").tag(nil as SpendCategory?)
+                                ForEach(SpendCategory.allCases) { group in Text(group.title).tag(Optional(group)) }
+                            }
+                            Picker("Period", selection: $period) {
+                                ForEach(["All time", "This month", "Last 30 days"], id: \.self) { Text($0).tag($0) }
+                            }
+                            Picker("Sort", selection: $sort) {
+                                ForEach(["Newest", "Oldest", "Highest amount", "Lowest amount"], id: \.self) { Text($0).tag($0) }
+                            }
+                            Button("Clear filters") { search = ""; category = nil; period = "All time"; sort = "Newest" }
+                            Text("\(filtered.count) expenses · \(AppFormatters.currency(filtered.reduce(Decimal.zero) { $0 + $1.amount }))").font(.caption)
+                        }
+                    }
+                    MoneyLensCard {
+                        LazyVStack(spacing: 0) {
+                            ForEach(filtered) { transaction in
                                 NavigationLink {
                                     TransactionDetailView(transaction: transaction)
                                 } label: {
-                                    TransactionRow(
-                                        transaction: transaction,
-                                        showsDivider: transaction.id != store.transactions.last?.id
-                                    )
-                                }
-                                .buttonStyle(.plain)
+                                    TransactionRow(transaction: transaction, showsDivider: transaction.id != filtered.last?.id)
+                                }.buttonStyle(.plain)
                             }
-                            .onDelete { offsets in
-                                store.delete(at: offsets)
-                            }
+                            if filtered.isEmpty { Text("No matching expenses").foregroundStyle(.secondary) }
                         }
                     }
                 }
@@ -39,15 +65,11 @@ struct TransactionsView: View {
 struct TransactionRow: View {
     var transaction: SpendTransaction
     var showsDivider = true
+    @EnvironmentObject private var store: SpendingStore
 
     var body: some View {
         HStack(spacing: 9) {
-            Image(systemName: transaction.category.symbolName)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(transaction.category.tint)
-                .frame(width: 33, height: 33)
-                .background(transaction.category.tint.opacity(0.14))
-                .clipShape(RoundedRectangle(cornerRadius: 9))
+            MerchantIconView(merchant: transaction.merchant, category: transaction.category, size: 36)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(transaction.merchant)
@@ -81,5 +103,27 @@ struct TransactionRow: View {
 
     private var rowSubtitle: String {
         "\(transaction.items.count) items · \(transaction.subcategory ?? transaction.category.title) · \(AppFormatters.shortDate.string(from: transaction.date))"
+    }
+}
+
+
+struct MerchantIconView: View {
+    var merchant: String
+    var category: SpendCategory
+    var size: CGFloat = 36
+    @EnvironmentObject private var store: SpendingStore
+    var body: some View {
+        Group {
+            if let data = store.merchantIcon(for: merchant), let image = UIImage(data: data) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: category.symbolName)
+                    .font(.system(size: size * 0.42, weight: .semibold))
+                    .foregroundStyle(category.tint)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(category.tint.opacity(0.14))
+            }
+        }.frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: size * 0.24))
+            .accessibilityHidden(true)
     }
 }

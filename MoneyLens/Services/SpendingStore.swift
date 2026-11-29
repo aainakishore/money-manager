@@ -20,6 +20,66 @@ final class SpendingStore: ObservableObject {
 
     private var isApplyingPersistedExpense = false
     private var transactionStorageBlocked = false
+    private struct Personalization: Codable {
+        var merchantIcons: [String: Data] = [:]
+        var customSubcategories: [String: [String]] = [:]
+    }
+    @Published private var personalization = Personalization()
+    private var personalizationBlocked = false
+    private static let personalizationURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("moneylens_personalization.json")
+
+    func merchantIcon(for merchant: String) -> Data? {
+        personalization.merchantIcons[ExpenseQuery.merchantKey(merchant)]
+    }
+
+    func saveMerchantIcon(_ data: Data?, for merchant: String) throws {
+        let key = ExpenseQuery.merchantKey(merchant)
+        guard !key.isEmpty, key.count <= 200 else { throw PersonalizationError.invalidName }
+        var next = personalization
+        if let data {
+            guard !data.isEmpty, data.count <= 80_000 else { throw PersonalizationError.tooLarge }
+            guard next.merchantIcons[key] != nil || next.merchantIcons.count < 100 else { throw PersonalizationError.limit }
+            next.merchantIcons[key] = data
+        } else {
+            next.merchantIcons.removeValue(forKey: key)
+        }
+        try persistPersonalization(next)
+    }
+
+    func subcategories(for category: SpendCategory) -> [String] {
+        category.subcategories + (personalization.customSubcategories[category.rawValue] ?? [])
+    }
+
+    func addCustomSubcategory(_ name: String, under category: SpendCategory) throws -> String {
+        let clean = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !clean.isEmpty, clean.count <= 60 else { throw PersonalizationError.invalidName }
+        if let existing = subcategories(for: category).first(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) { return existing }
+        var next = personalization
+        guard next.customSubcategories.values.reduce(0, { $0 + $1.count }) < 200 else { throw PersonalizationError.limit }
+        next.customSubcategories[category.rawValue, default: []].append(clean)
+        try persistPersonalization(next)
+        return clean
+    }
+
+    private func persistPersonalization(_ next: Personalization) throws {
+        guard !personalizationBlocked else { throw PersonalizationError.unreadable }
+        let data = try JSONEncoder().encode(next)
+        let encrypted = try SecureStorageService.encrypt(data)
+        try encrypted.write(to: Self.personalizationURL, options: .atomic)
+        personalization = next
+    }
+
+    private enum PersonalizationError: LocalizedError {
+        case invalidName, tooLarge, limit, unreadable
+        var errorDescription: String? {
+            switch self {
+            case .invalidName: return "Enter a valid name."
+            case .tooLarge: return "The icon is too large."
+            case .limit: return "Personalization storage limit reached."
+            case .unreadable: return "Existing personalization could not be read and will not be overwritten."
+            }
+        }
+    }
     @Published private(set) var transactions: [SpendTransaction] {
         didSet { if !isApplyingPersistedExpense { save() } }
     }
@@ -193,6 +253,9 @@ final class SpendingStore: ObservableObject {
         self.consentLedger = Self.loadConsentLedgerFromDisk() ?? []
         self.auditEvents = Self.loadAuditEventsFromDisk() ?? []
         self.corporateActions = Self.loadCorporateActionsFromDisk() ?? []
+        let loadedPersonalization: Personalization? = Self.loadEncryptedJSON(from: Self.personalizationURL)
+        self.personalization = loadedPersonalization ?? Personalization()
+        personalizationBlocked = loadedPersonalization == nil && FileManager.default.fileExists(atPath: Self.personalizationURL.path)
 
         // All stored properties must be initialized before calling instance methods.
         // Only create defaults for a missing file; preserve unreadable existing data.
@@ -624,6 +687,7 @@ final class SpendingStore: ObservableObject {
 
     func updateCategory(id: UUID, category: SpendCategory) {
         if let index = transactions.firstIndex(where: { $0.id == id }) {
+            if transactions[index].category != category { transactions[index].subcategory = nil }
             transactions[index].category = category
         }
     }

@@ -69,8 +69,37 @@ function saveCustomCategory(cat) {
   }
 }
 
+function merchantKey(value){return String(value??"").trim().toLowerCase().replace(/\s+/g," ");}
+function readPersonalization(){
+ const raw=localStorage.getItem("moneylens.personalization.v1");
+ if(raw===null)return {icons:[],subs:[]};
+ const p=JSON.parse(raw);
+ if(!p||!Array.isArray(p.icons)||!Array.isArray(p.subs))throw Error("Personalization could not be read");
+ return p;
+}
+function personalView(){try{return readPersonalization();}catch{return {icons:[],subs:[]};}}
+function validIcon(value){return typeof value==="string"&&value.length<=110000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value);}
+function merchantIcon(merchant){return personalView().icons.find(x=>Array.isArray(x)&&x[0]===merchantKey(merchant)&&validIcon(x[1]))?.[1]||"";}
+function setMerchantIcon(merchant,icon){
+ const key=merchantKey(merchant);if(!key||key.length>200)throw Error("Enter a valid merchant");
+ if(icon!==null&&!validIcon(icon))throw Error("Invalid icon");
+ const p=readPersonalization();p.icons=p.icons.filter(x=>x[0]!==key);
+ if(icon!==null){if(p.icons.length>=100)throw Error("Icon limit reached");p.icons.push([key,icon]);}
+ localStorage.setItem("moneylens.personalization.v1",JSON.stringify(p));
+}
+function customSubcategories(category){return personalView().subs.filter(x=>Array.isArray(x)&&x[0]===category&&typeof x[1]==="string").map(x=>x[1]);}
+function addCustomSubcategory(category,name){
+ const clean=String(name??"").trim().replace(/\s+/g," ");
+ if(!clean||clean.length>60||!allCategories().some(c=>c.id===category))throw Error("Enter a valid subcategory");
+ const existing=(categoryMeta(category).subs||[]).find(s=>s.toLowerCase()===clean.toLowerCase());if(existing)return existing;
+ const p=readPersonalization();if(p.subs.length>=200)throw Error("Subcategory limit reached");
+ p.subs.push([category,clean]);localStorage.setItem("moneylens.personalization.v1",JSON.stringify(p));return clean;
+}
+function merchantIconMarkup(merchant,emoji){
+ const image=merchantIcon(merchant);return image?'<img class="merchant-icon-image" alt="" src="'+esc(image)+'">':esc(emoji);
+}
 function allCategories() {
-  return [...BUILTIN_CATEGORIES, ...loadCustomCategories()];
+  return [...BUILTIN_CATEGORIES, ...loadCustomCategories()].map(c=>({...c,subs:[...(c.subs||[]),...customSubcategories(c.id)]}));
 }
 
 function categoryMeta(catId) {
@@ -628,7 +657,7 @@ function transactionRow(tx, showDelete = false) {
   const emoji = meta.emoji;
   return `
     <div class="tx-row" data-id="${esc(tx.id)}">
-      <div class="tx-icon" style="background:${color}22;color:${color};font-size:17px;line-height:1">${esc(emoji)}</div>
+      <div class="tx-icon" style="background:${color}22;color:${color};font-size:17px;line-height:1">${merchantIconMarkup(tx.merchant,emoji)}</div>
       <div class="tx-meta">
         <strong>${esc(tx.merchant||"Unconfirmed merchant")}</strong>
         <span>${(tx.items || []).length} items · ${esc(tx.subcategory||meta.name)} · ${esc(tx.date||"Date needs confirmation")}</span>
@@ -993,10 +1022,58 @@ function dashboard() {
 }
 
 // ─── Orders screen ────────────────────────────────────────────────────────────
-function orders() {
- return '<h1 class="screen-title">Expenses</h1><div class="actions"><button class="primary" id="manualOrder">+ Add expense</button><input id="orderSearch" placeholder="Search merchant or item" aria-label="Search expenses"></div><section class="card">'+
- [...state.transactions].sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(tx=>'<div class="order-entry" data-search="'+esc([tx.merchant,...(tx.items||[]).map(i=>i.name)].join(" ").toLowerCase())+'">'+transactionRow(tx,true)+'<div id="edit-'+esc(tx.id)+'" hidden>'+expenseEditor(tx,"edit")+'</div></div>').join("")+
- (!state.transactions.length?'<p>No expenses yet. Add one or import a receipt.</p>':'')+'</section><button class="secondary" id="addCategoryBtn">+ Create custom category</button>';
+function expenseMatches(tx, filters={}){
+ const {search="",category="",from="",to=""}=filters;
+ if(category&&tx.category!==category&&!(tx.items||[]).some(i=>i.category===category))return false;
+ if((from||to)&&! /^\d{4}-\d{2}-\d{2}$/.test(tx.date||""))return false;
+ if(from&&tx.date<from||to&&tx.date>to)return false;
+ const hay=[tx.merchant,tx.category,categoryMeta(tx.category).name,tx.subcategory,tx.receipt?.invoiceNumber,...(tx.items||[]).flatMap(i=>[i.name,i.productAlias,i.category,categoryMeta(i.category).name,i.subcategory])].join(" ").toLowerCase();
+ return search.toLowerCase().trim().split(/\s+/).every(t=>hay.includes(t));
+}
+function orders(){
+ return '<h1 class="screen-title">Expenses</h1><div class="actions"><button class="primary" id="manualOrder">+ Add expense</button><button class="secondary" id="merchantIconsBtn">Merchant icons</button></div><section class="card order-filters"><label>Search<input id="orderSearch" placeholder="Merchant, item, category, invoice"></label><label>Category<select id="orderCategory"><option value="">All categories</option>'+categoryOptions("")+'</select></label><label>From<input id="orderFrom" type="date"></label><label>To<input id="orderTo" type="date"></label><label>Sort<select id="orderSort"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="high">Highest amount</option><option value="low">Lowest amount</option></select></label><button class="secondary" id="clearOrderFilters">Clear filters</button><p id="orderSummary" role="status"></p></section><section class="card" id="orderResults">'+
+ [...state.transactions].sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(tx=>'<div class="order-entry" data-tx-id="'+esc(tx.id)+'">'+transactionRow(tx,true)+'<div id="edit-'+esc(tx.id)+'" hidden></div></div>').join("")+
+ '<p id="noOrderResults" hidden>No matching expenses.</p></section><button class="secondary" id="addCategoryBtn">+ Create custom category</button>';
+}
+function filterOrders(){
+ const value=id=>document.getElementById(id)?.value||"";
+ const filters={search:value("orderSearch"),category:value("orderCategory"),from:value("orderFrom"),to:value("orderTo")},sort=value("orderSort"),root=document.getElementById("orderResults");
+ if(!root)return;
+ const rows=[...root.querySelectorAll(".order-entry")],byId=new Map(state.transactions.map(t=>[t.id,t]));
+ rows.sort((a,b)=>{const x=byId.get(a.dataset.txId),y=byId.get(b.dataset.txId);return sort==="high"?y.amount-x.amount:sort==="low"?x.amount-y.amount:sort==="oldest"?(x.date||"").localeCompare(y.date||""):(y.date||"").localeCompare(x.date||"");});
+ let count=0,total=0;
+ for(const row of rows){const tx=byId.get(row.dataset.txId);row.hidden=!expenseMatches(tx,filters);if(!row.hidden){count++;total+=Number(tx.amount);}root.appendChild(row);}
+ document.getElementById("orderSummary").textContent=count+" expenses · "+fmt(total);
+ document.getElementById("noOrderResults").hidden=count!==0;
+}
+async function cropMerchantPhoto(file){
+ if(!file||file.size>25_000_000)throw Error("Choose an image smaller than 25 MB");
+ const url=URL.createObjectURL(file);
+ try{
+  const img=new Image();img.src=url;await img.decode();
+  const side=Math.min(img.naturalWidth,img.naturalHeight);if(!side)throw Error("Invalid image");
+  const c=document.createElement("canvas");c.width=c.height=160;const ctx=c.getContext("2d");
+  ctx.fillStyle="white";ctx.fillRect(0,0,160,160);ctx.drawImage(img,(img.naturalWidth-side)/2,(img.naturalHeight-side)/2,side,side,0,0,160,160);
+  const data=c.toDataURL("image/jpeg",0.8);if(!validIcon(data))throw Error("Could not create icon");return data;
+ }finally{URL.revokeObjectURL(url);}
+}
+function refreshMerchantIcons(){
+ for(const row of document.querySelectorAll(".tx-row")){
+  const tx=state.transactions.find(t=>t.id===row.dataset.id),icon=row.querySelector(".tx-icon");
+  if(tx&&icon)icon.innerHTML=merchantIconMarkup(tx.merchant,categoryMeta(tx.category).emoji);
+ }
+}
+function showMerchantIcons(){
+ if(document.getElementById("merchantIconDialog"))return;
+ const dialog=document.createElement("dialog");dialog.id="merchantIconDialog";dialog.className="personalization-dialog";
+ dialog.innerHTML='<h2>Merchant icons</h2><p>Choose a merchant and a photo. Only a 160 × 160 cropped JPEG is saved locally.</p><label>Merchant<input id="iconMerchant" list="knownMerchants" maxlength="200"></label><datalist id="knownMerchants">'+[...new Set(state.transactions.map(t=>t.merchant))].map(m=>'<option value="'+esc(m)+'"></option>').join("")+'</datalist><label>Photo / logo<input id="iconFile" type="file" accept="image/*"></label><div id="iconPreview" class="icon-preview"></div><p id="iconStatus" role="status"></p><div class="actions"><button class="primary" id="saveIcon" disabled>Save icon</button><button class="secondary" id="removeIcon">Remove icon</button><button class="secondary" id="closeIcon">Close</button></div>';
+ document.body.appendChild(dialog);let draft=null;const q=id=>dialog.querySelector("#"+id),status=m=>q("iconStatus").textContent=m;
+ const show=()=>{const icon=draft||merchantIcon(q("iconMerchant").value);q("iconPreview").innerHTML=icon?'<img alt="Icon preview" src="'+esc(icon)+'">':"No custom icon";q("saveIcon").disabled=!draft||!merchantKey(q("iconMerchant").value);};
+ q("iconMerchant").addEventListener("input",show);
+ q("iconFile").addEventListener("change",async e=>{try{draft=await cropMerchantPhoto(e.target.files[0]);status("Review the center crop.");}catch(err){draft=null;status(err.message);}show();});
+ q("saveIcon").onclick=()=>{try{setMerchantIcon(q("iconMerchant").value,draft);draft=null;refreshMerchantIcons();status("Saved.");show();}catch(e){status(e.message);}};
+ q("removeIcon").onclick=()=>{try{setMerchantIcon(q("iconMerchant").value,null);draft=null;refreshMerchantIcons();status("Default icon restored.");show();}catch(e){status(e.message);}};
+ q("closeIcon").onclick=()=>dialog.close();dialog.addEventListener("close",()=>dialog.remove());dialog.showModal();show();
 }
 
 // ─── Import screen ────────────────────────────────────────────────────────────
@@ -1029,9 +1106,10 @@ function subcategoryOptions(category,selected){
 }
 function categoryFields(category,subcategory,item=false){
  const catAttr=item?"data-item-cat":"data-category",subAttr=item?"data-item-sub":"data-subcategory";
- return '<div class="category-fields"><label>Find category or subcategory<input data-cat-search placeholder="e.g. FASTag, dal, puja"></label><label>Category<select '+catAttr+'>'+categoryOptions(category)+'</select></label><label>Subcategory<select '+subAttr+'>'+subcategoryOptions(category,subcategory)+'</select></label></div>';
+ return '<div class="category-fields"><label>Find category or subcategory<input data-cat-search placeholder="e.g. FASTag, dal, puja"></label><label>Category<select '+catAttr+'>'+categoryOptions(category)+'</select></label><label>Subcategory<select '+subAttr+'>'+subcategoryOptions(category,subcategory)+'</select></label><button type="button" class="secondary" data-create-sub>+ Custom subcategory</button></div>';
 }
 function bindCategorySearch(form){
+ form.addEventListener("click",e=>{if(!e.target.closest("[data-create-sub]"))return;const group=e.target.closest(".category-fields"),[cat,sub]=group.querySelectorAll("select");const name=prompt("New subcategory under "+categoryMeta(cat.value).name);if(name===null)return;try{const selected=addCustomSubcategory(cat.value,name);sub.innerHTML=subcategoryOptions(cat.value,selected);sub.value=selected;}catch(err){alert(err.message);}});
  form.addEventListener("input",e=>{
   if(!e.target.matches("[data-cat-search]"))return;
   const group=e.target.closest(".category-fields"),cat=group.querySelector("select"),sub=group.querySelectorAll("select")[1],q=e.target.value.trim().toLowerCase(),previous=cat.value;
@@ -1084,6 +1162,7 @@ function commitExpense(form){
 
 function bindExpenseEditors(){
  document.querySelectorAll(".expense-editor").forEach(form=>{
+   if(form.dataset.bound==="true")return;form.dataset.bound="true";
    bindCategorySearch(form);
    const reconcile=()=>{const tx=readExpenseForm(form,{}),sum=tx.items.reduce((n,i)=>n+Math.round(i.price*100),0),delta=Math.round(tx.amount*100)-sum;form.querySelector("[data-reconcile]").textContent=tx.items.length?"Items "+fmt(sum/100)+" · Difference "+fmt(delta/100):"No item details: expense counts toward spending, not product history.";};
    form.addEventListener("input",reconcile);
@@ -1282,10 +1361,10 @@ function bindEvents() {
     state.parsed={id:uid(),merchant:"",date:localDate(),amount:0,category:"Other",items:[],source:"manual"};
     state.receiptText="";state.tab="import";render();
   });
-  document.querySelector("#orderSearch")?.addEventListener("input",e=>{
-    const q=e.target.value.trim().toLowerCase();
-    document.querySelectorAll(".order-entry").forEach(el=>{el.hidden=!el.dataset.search.includes(q);});
-  });
+  for(const id of ["orderSearch","orderCategory","orderFrom","orderTo","orderSort"])document.getElementById(id)?.addEventListener("input",filterOrders);
+  document.getElementById("clearOrderFilters")?.addEventListener("click",()=>{for(const id of ["orderSearch","orderCategory","orderFrom","orderTo"])document.getElementById(id).value="";document.getElementById("orderSort").value="newest";filterOrders();});
+  document.getElementById("merchantIconsBtn")?.addEventListener("click",showMerchantIcons);
+  filterOrders();
   bindExpenseEditors();
 
 
@@ -1305,7 +1384,7 @@ function bindEvents() {
     row.addEventListener("click", () => {
       const id    = row.dataset.id;
       const panel = document.getElementById(`edit-${id}`);
-      if (panel) panel.hidden = !panel.hidden;
+      if(panel){if(panel.hidden&&!panel.firstElementChild){const tx=state.transactions.find(t=>t.id===id);if(tx){panel.innerHTML=expenseEditor(tx,"edit");bindExpenseEditors();}}panel.hidden=!panel.hidden;}
     });
   });
 
