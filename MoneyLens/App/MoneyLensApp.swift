@@ -19,21 +19,19 @@ struct MoneyLensApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                ContentView()
-                    .environmentObject(store)
-                    .environmentObject(appState)
-                    .environmentObject(lockManager)
-                    .preferredColorScheme(.dark)
-                    .tint(MoneyLensTheme.teal)
-                    .onOpenURL { url in
-                        handleIncomingURL(url)
-                    }
-
                 if lockManager.isLocked {
                     AppLockOverlay()
                         .environmentObject(lockManager)
+                } else {
+                    ContentView()
+                        .environmentObject(store)
+                        .environmentObject(appState)
+                        .environmentObject(lockManager)
                 }
             }
+            .preferredColorScheme(.dark)
+            .tint(MoneyLensTheme.teal)
+            .onOpenURL { url in handleIncomingURL(url) }
             .task {
                 await lockManager.unlock()
             }
@@ -43,13 +41,38 @@ struct MoneyLensApp: App {
                     if lockManager.isLocked {
                         Task { await lockManager.unlock() }
                     }
-                case .background, .inactive:
+                case .background:
                     lockManager.lockIfNeeded()
+                case .inactive:
+                    #if !targetEnvironment(macCatalyst)
+                    lockManager.lockIfNeeded()
+                    #endif
                 @unknown default:
                     break
                 }
             }
         }
+        #if targetEnvironment(macCatalyst)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New expense") { appState.requestImport(.manual) }
+                    .keyboardShortcut("n", modifiers: .command)
+                    .disabled(lockManager.isLocked)
+                Button("Open receipt…") { appState.requestImport(.chooseFile) }
+                    .keyboardShortcut("o", modifiers: .command)
+                    .disabled(lockManager.isLocked)
+            }
+            CommandMenu("MoneyLens") {
+                Button("Dashboard") { appState.activeTab = 0 }.keyboardShortcut("1", modifiers: .command).disabled(lockManager.isLocked)
+                Button("Expenses") { appState.activeTab = 1 }.keyboardShortcut("2", modifiers: .command).disabled(lockManager.isLocked)
+                Button("Import") { appState.activeTab = 2 }.keyboardShortcut("3", modifiers: .command).disabled(lockManager.isLocked)
+                Button("Insights") { appState.activeTab = 3 }.keyboardShortcut("4", modifiers: .command).disabled(lockManager.isLocked)
+                Button("Sync & backups") { appState.activeTab = 7 }.keyboardShortcut("5", modifiers: .command).disabled(lockManager.isLocked)
+                Divider()
+                Button("Lock MoneyLens") { lockManager.lockNow() }.keyboardShortcut("l", modifiers: [.command, .shift]).disabled(lockManager.isLocked)
+            }
+        }
+        #endif
     }
 
     private func handleIncomingURL(_ url: URL) {

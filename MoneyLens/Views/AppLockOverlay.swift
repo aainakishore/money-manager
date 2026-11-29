@@ -2,14 +2,13 @@ import SwiftUI
 
 struct AppLockOverlay: View {
     @EnvironmentObject private var lockManager: AppLockManager
-    @AppStorage("face_id_lock_enabled") private var faceIDLockEnabled = true
 
     var body: some View {
         ZStack {
             MoneyLensTheme.background.ignoresSafeArea()
 
             VStack(spacing: 14) {
-                Image(systemName: "faceid")
+                Image(systemName: "lock.shield")
                     .font(.system(size: 36, weight: .semibold))
                     .foregroundStyle(MoneyLensTheme.teal)
 
@@ -17,7 +16,7 @@ struct AppLockOverlay: View {
                     .font(.system(size: 18, weight: .bold))
                     .foregroundStyle(MoneyLensTheme.text)
 
-                Text("Unlock with Face ID or device passcode to continue.")
+                Text("Authenticate with your device credentials to continue.")
                     .font(.system(size: 12))
                     .multilineTextAlignment(.center)
                     .foregroundStyle(MoneyLensTheme.mutedText)
@@ -31,17 +30,12 @@ struct AppLockOverlay: View {
                 }
                 .buttonStyle(PrimaryMoneyLensButtonStyle())
                 .disabled(lockManager.isAuthenticating)
-
-                Toggle("Require Face ID lock", isOn: $faceIDLockEnabled)
-                    .font(.system(size: 11))
-                    .tint(MoneyLensTheme.teal)
-                    .onChange(of: faceIDLockEnabled) { _, newValue in
-                        lockManager.isEnabled = newValue
-                        if !newValue {
-                            Task { await lockManager.unlock() }
-                        }
-                    }
+                if !lockManager.authenticationError.isEmpty {
+                    Text(lockManager.authenticationError).font(.caption).foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                }
             }
+
             .padding(16)
             .background(MoneyLensTheme.elevated)
             .overlay(
@@ -49,6 +43,7 @@ struct AppLockOverlay: View {
                     .stroke(MoneyLensTheme.border, lineWidth: 0.5)
             )
             .clipShape(RoundedRectangle(cornerRadius: 14))
+            .frame(maxWidth: 420)
             .padding(.horizontal, 20)
         }
     }

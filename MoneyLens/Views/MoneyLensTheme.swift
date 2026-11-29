@@ -84,9 +84,17 @@ struct MoneyLensScreen<Content: View>: View {
     var body: some View {
         ScrollView {
             content
+                #if targetEnvironment(macCatalyst)
+                .frame(maxWidth: 1500, alignment: .topLeading)
+                .padding(.horizontal, 28)
+                .padding(.top, 20)
+                .padding(.bottom, 32)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                #else
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
                 .padding(.bottom, 24)
+                #endif
         }
         .scrollIndicators(.hidden)
         .background(MoneyLensTheme.background.ignoresSafeArea())

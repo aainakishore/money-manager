@@ -5,6 +5,7 @@ import LocalAuthentication
 final class AppLockManager: ObservableObject {
     @Published private(set) var isLocked: Bool
     @Published private(set) var isAuthenticating = false
+    @Published private(set) var authenticationError = ""
     @Published var panicLockActive: Bool = false
     @Published var hideSensitiveValues: Bool = false
 
@@ -14,7 +15,9 @@ final class AppLockManager: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if defaults.object(forKey: enabledKey) == nil {
-            defaults.set(true, forKey: enabledKey)
+            // Do not enable a lock on first launch if the device has no credentials.
+            let context = LAContext()
+            defaults.set(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil), forKey: enabledKey)
         }
         self.isLocked = defaults.bool(forKey: enabledKey)
     }
@@ -33,6 +36,11 @@ final class AppLockManager: ObservableObject {
         }
     }
 
+    func lockNow() {
+        panicLockActive = true
+        isLocked = true
+    }
+
     func activatePanicLock() {
         panicLockActive = true
         hideSensitiveValues = true
@@ -48,11 +56,13 @@ final class AppLockManager: ObservableObject {
     }
 
     func unlock() async {
-        guard isEnabled, !isAuthenticating else {
+        guard !isAuthenticating else { return }
+        guard isEnabled || panicLockActive else {
             isLocked = false
             return
         }
 
+        authenticationError = ""
         isAuthenticating = true
         defer { isAuthenticating = false }
 
@@ -62,18 +72,22 @@ final class AppLockManager: ObservableObject {
         var error: NSError?
         let policy: LAPolicy = .deviceOwnerAuthentication
         guard context.canEvaluatePolicy(policy, error: &error) else {
-            isLocked = false
+            // Authentication unavailable must not bypass an explicitly enabled lock.
+            isLocked = true
+            authenticationError = "Device authentication is unavailable. Configure a device password or passcode and try again."
             return
         }
 
         do {
             let ok = try await context.evaluatePolicy(
                 policy,
-                localizedReason: "Unlock MoneyLens with Face ID"
+                localizedReason: "Unlock MoneyLens financial records"
             )
             isLocked = !ok
+            if ok { panicLockActive = false }
         } catch {
             isLocked = true
+            authenticationError = "Authentication was not completed. Try again."
         }
     }
 }

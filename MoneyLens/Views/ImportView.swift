@@ -1,12 +1,14 @@
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 
 struct ImportView: View {
     @EnvironmentObject private var store: SpendingStore
     @EnvironmentObject private var appState: AppState
     @State private var receiptText = ""
     @State private var showPDFPicker = false
+    @State private var dropTargeted = false
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var parsedTransaction: SpendTransaction?
     @State private var statusMessage = "Paste receipt text, choose a photo/PDF, or add an expense manually."
@@ -32,24 +34,19 @@ struct ImportView: View {
                         SMSSourceBanner()
                     }
 
-                    inputCard
-
-                    if let parsedTransaction {
-                        ExpenseEditor(
-                            transaction: parsedTransaction,
-                            requireDateConfirmation: true,
-                            onSave: { updated in
-                                self.parsedTransaction = updated
-                                attemptSave(updated)
-                            }
-                        )
-                        .id(parsedTransaction.id)
-
-                        ReceiptDiffCard(
-                            rawText: receiptText,
-                            parsedItems: parsedTransaction.items.map(\.name)
-                        )
+                    #if targetEnvironment(macCatalyst)
+                    HStack(alignment: .top, spacing: 18) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            inputCard
+                            dropZone
+                        }.frame(maxWidth: .infinity, alignment: .topLeading)
+                        VStack(alignment: .leading, spacing: 12) { reviewPanel }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
+                    #else
+                    inputCard
+                    reviewPanel
+                    #endif
 
                     Text(statusMessage)
                         .font(.system(size: 11))
@@ -58,7 +55,8 @@ struct ImportView: View {
                 }
             }
             .navigationTitle("Import")
-            .onAppear { consumePendingImport() }
+            .onAppear { consumePendingImport(); consumeImportAction() }
+            .onChange(of: appState.pendingImportAction) { _, _ in consumeImportAction() }
             .onChange(of: appState.pendingImportText) { _, newValue in
                 if newValue != nil {
                     consumePendingImport()
@@ -85,9 +83,9 @@ struct ImportView: View {
                     }
                 }
             }
-            .fileImporter(isPresented: $showPDFPicker, allowedContentTypes: [.pdf]) { result in
+            .fileImporter(isPresented: $showPDFPicker, allowedContentTypes: [.pdf, .image]) { result in
                 switch result {
-                case .success(let url): Task { await readPDF(url) }
+                case .success(let url): Task { await readReceiptFile(url) }
                 case .failure(let error): statusMessage = error.localizedDescription
                 }
             }
@@ -100,6 +98,86 @@ struct ImportView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private var reviewPanel: some View {
+        if let parsedTransaction {
+            ExpenseEditor(transaction: parsedTransaction, requireDateConfirmation: true) { updated in
+                self.parsedTransaction = updated
+                attemptSave(updated)
+            }.id(parsedTransaction.id)
+            ReceiptDiffCard(rawText: receiptText, parsedItems: parsedTransaction.items.map(\.name))
+            Button("Discard review", role: .destructive) {
+                self.parsedTransaction = nil
+                statusMessage = "Review discarded. No expense was saved."
+                consumePendingImport()
+            }
+        } else {
+            #if targetEnvironment(macCatalyst)
+            MoneyLensCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Receipt review").font(.headline)
+                    Text("Choose or drop a receipt to review its merchant, purchase date, items and amount before saving.")
+                        .foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            #endif
+        }
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private var dropZone: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "doc.badge.plus").font(.largeTitle)
+            Text("Drop one PDF or receipt image here").font(.headline)
+            Text("Finder · JPG · PNG · HEIC · PDF").font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 120)
+        .padding(12)
+        .background(MoneyLensTheme.elevated)
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(dropTargeted ? MoneyLensTheme.teal : MoneyLensTheme.border, style: StrokeStyle(lineWidth: 2, dash: [6, 5])))
+        .onDrop(of: [UTType.fileURL.identifier], isTargeted: $dropTargeted) { providers in
+            guard providers.count == 1, !isReadingImage, parsedTransaction == nil,
+                  let provider = providers.first else {
+                statusMessage = "Finish or discard the current review, then drop one receipt."
+                return false
+            }
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, error in
+                let url: URL?
+                if let direct = item as? URL { url = direct }
+                else if let data = item as? Data { url = URL(dataRepresentation: data, relativeTo: nil) }
+                else { url = nil }
+                Task { @MainActor in
+                    guard let url, url.isFileURL, error == nil else {
+                        statusMessage = "Could not read the dropped file. Use Choose file instead."
+                        return
+                    }
+                    await readReceiptFile(url)
+                }
+            }
+            return true
+        }
+    }
+    #endif
+
+    private func consumeImportAction() {
+        guard let action = appState.pendingImportAction else { return }
+        appState.pendingImportAction = nil
+        guard !isReadingImage, parsedTransaction == nil else {
+            statusMessage = "Finish or discard the current review first."
+            return
+        }
+        switch action {
+        case .manual: beginManualExpense()
+        case .chooseFile: showPDFPicker = true
+        }
+    }
+
+    private func beginManualExpense() {
+        importedViaURL = false
+        receiptText = ""
+        parsedTransaction = SpendTransaction(date: Date(), merchant: "", sourceApp: "Manual", amount: 0, category: .other, source: .manual, items: [])
+        statusMessage = "Enter your expense details."
     }
 
     // MARK: - Input card
@@ -126,18 +204,17 @@ struct ImportView: View {
 
                 HStack(spacing: 8) {
                     Button {
-                        importedViaURL = false
-                        parsedTransaction = SpendTransaction(date: Date(), merchant: "", sourceApp: "Manual", amount: 0, category: .other, source: .manual, items: [])
-                        statusMessage = "Enter your expense details."
+                        beginManualExpense()
                     } label: {
                         Label("Manual expense", systemImage: "plus")
                     }
                     .buttonStyle(SecondaryMoneyLensButtonStyle())
+                    .disabled(isReadingImage || parsedTransaction != nil)
                     Button { showPDFPicker = true } label: {
-                        Label("PDF", systemImage: "doc")
+                        Label("Choose file", systemImage: "doc")
                     }
                     .buttonStyle(SecondaryMoneyLensButtonStyle())
-                    .disabled(isReadingImage)
+                    .disabled(isReadingImage || parsedTransaction != nil)
                 }
                 HStack(spacing: 8) {
                     Button {
@@ -149,6 +226,7 @@ struct ImportView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(PrimaryMoneyLensButtonStyle())
+                    .disabled(isReadingImage || parsedTransaction != nil)
 
                     PhotosPicker(selection: $selectedPhoto, matching: .images) {
                         Image(systemName: isReadingImage ? "hourglass" : "text.viewfinder")
@@ -156,7 +234,7 @@ struct ImportView: View {
                             .frame(width: 38, height: 32)
                     }
                     .buttonStyle(SecondaryMoneyLensButtonStyle())
-                    .disabled(isReadingImage)
+                    .disabled(isReadingImage || parsedTransaction != nil)
 
                     Button {
                         importedViaURL = false
@@ -169,6 +247,7 @@ struct ImportView: View {
                             .frame(width: 38, height: 32)
                     }
                     .buttonStyle(SecondaryMoneyLensButtonStyle())
+                    .disabled(isReadingImage || parsedTransaction != nil)
                 }
             }
         }
@@ -179,6 +258,10 @@ struct ImportView: View {
     private func consumePendingImport() {
         guard let text = appState.pendingImportText,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+        guard !isReadingImage, parsedTransaction == nil else {
+            statusMessage = "Another receipt is waiting. Finish or discard this review first."
             return
         }
 
@@ -253,6 +336,7 @@ struct ImportView: View {
         }
         parsedTransaction = nil
         statusMessage = "Imported \(transaction.merchant) order."
+        consumePendingImport()
     }
 
     private func applyConfirmedCategories(_ confirmed: [LineItem], to tx: SpendTransaction) {
@@ -272,8 +356,42 @@ struct ImportView: View {
             sourceApp: tx.sourceApp, paymentApp: tx.paymentApp,
             amount: tx.amount, category: tx.category,
             source: tx.source, items: updatedItems,
-            confidence: tx.confidence
+            confidence: tx.confidence, receipt: tx.receipt, subcategory: tx.subcategory
         )
+    }
+
+    @MainActor
+    private func readReceiptFile(_ url: URL) async {
+        guard !isReadingImage, parsedTransaction == nil else {
+            statusMessage = "Finish or discard the current review first."
+            return
+        }
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .contentTypeKey])
+            guard values.isRegularFile == true, let size = values.fileSize, size <= 25_000_000 else {
+                statusMessage = "Choose a receipt file smaller than 25 MB."
+                return
+            }
+            let type = values.contentType ?? UTType(filenameExtension: url.pathExtension)
+            if type?.conforms(to: .pdf) == true {
+                await readPDF(url)
+            } else if type?.conforms(to: .image) == true {
+                isReadingImage = true
+                defer { isReadingImage = false }
+                statusMessage = "Reading receipt image..."
+                guard let image = UIImage(contentsOfFile: url.path) else {
+                    statusMessage = "Could not open this image."
+                    return
+                }
+                receiptText = try await ReceiptTextRecognizer.recognizeText(in: image)
+                importedViaURL = false
+                parseCurrentText(source: .screenshotOCR)
+            } else {
+                statusMessage = "Choose a PDF or supported image."
+            }
+        } catch { statusMessage = error.localizedDescription }
     }
 
     @MainActor
@@ -293,6 +411,7 @@ struct ImportView: View {
 
     @MainActor
     private func readPhoto(_ item: PhotosPickerItem) async {
+        guard !isReadingImage, parsedTransaction == nil else { return }
         isReadingImage = true
         parsedTransaction = nil
         statusMessage = "Reading photo..."

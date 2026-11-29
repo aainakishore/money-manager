@@ -719,7 +719,7 @@ private struct SecuritySettingsCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 MoneyLensSectionLabel(title: "Security")
 
-                Toggle("Require Face ID / passcode on app open", isOn: enabledBinding)
+                Toggle("Require device authentication on app open", isOn: enabledBinding)
                     .font(.system(size: 11))
                     .tint(MoneyLensTheme.teal)
 
