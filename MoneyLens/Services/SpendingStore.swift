@@ -232,8 +232,9 @@ final class SpendingStore: ObservableObject {
         self.analyzer = analyzer
         // Load existing transactions; a new installation starts empty.
         let loaded = Self.loadFromDisk()
-        self.syncLedger = loaded ?? SyncLedger()
-        self.transactions = syncLedger.transactions
+        let initialLedger = loaded ?? SyncLedger()
+        self.syncLedger = initialLedger
+        self.transactions = initialLedger.transactions
         // Never replace an existing unreadable encrypted file.
         transactionStorageBlocked = loaded == nil && FileManager.default.fileExists(atPath: Self.dataURL.path)
 

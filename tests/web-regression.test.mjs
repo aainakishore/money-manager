@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import {readFileSync} from "node:fs";
-import {randomUUID} from "node:crypto";
+import {randomUUID, webcrypto} from "node:crypto";
+import {TextEncoder, TextDecoder} from "node:util";
 const storage=new Map();
-const ctx=vm.createContext({crypto:{randomUUID},localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},alert:()=>{},console});
+const ctx=vm.createContext({crypto:{randomUUID,subtle:webcrypto.subtle,getRandomValues:webcrypto.getRandomValues.bind(webcrypto)},TextEncoder,TextDecoder,localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},alert:()=>{},console});
 const source=readFileSync(new URL("../web/app.js",import.meta.url),"utf8").replace(/\brender\(\);\s*$/,"");
 vm.runInContext(source,ctx);
 const run=s=>vm.runInContext(s,ctx);
@@ -105,4 +106,14 @@ test("native wire conversion preserves category, date and price",()=>{
  const tx=run('toWire({id:"11111111-1111-4111-8111-111111111111",date:"2026-11-28",merchant:"DMart",amount:100,category:"Groceries",subcategory:"Fresh fruits",source:"manual",items:[{name:"Persimmon 500 g",quantity:2,price:100,category:"Groceries",subcategory:"Fresh fruits",productAlias:"Persimmon"}]})');
  const back=run("fromWire("+JSON.stringify(tx)+")");
  assert.equal(back.date,"2026-11-28");assert.equal(back.items[0].price,100);assert.equal(back.items[0].productAlias,"Persimmon");
+});
+
+test("web encryption round trip preserves exact native transaction JSON",async()=>{
+ const id="11111111-1111-4111-8111-111111111111",rev="22222222-2222-4222-8222-222222222222";
+ const raw='{"id":"'+id+'","date":"2026-11-28T06:30:00Z","merchant":"DMart","sourceApp":"Manual","amount":100,"currencyCode":"INR","category":"groceries","source":"manual","confidence":1,"items":[{"id":"33333333-3333-4333-8333-333333333333","name":"Milk","quantity":3,"unitPrice":33.333333333333333333333333333333333333,"category":"groceries","categoryConfidence":"high"}]}';
+ const ledger={format:"moneylens-sync-1",records:[{id,revision:rev,ancestors:[],transactionJSON:raw}]};
+ ctx.syncTestLedger=ledger;
+ const opened=await run('(async()=>openSync(await sealSync(validateSyncLedger(syncTestLedger),"sync-test-password"),"sync-test-password"))()');
+ assert.equal(opened.records[0].transactionJSON,raw);
+ await assert.rejects(run('(async()=>openSync(await sealSync(validateSyncLedger(syncTestLedger),"sync-test-password"),"wrong-password"))()'));
 });

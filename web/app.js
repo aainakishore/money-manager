@@ -276,7 +276,7 @@ function toWire(tx,old){
  const items=(tx.items||[]).map((item,i)=>{
    const q=Number(item.quantity??1);
    if(!Number.isInteger(q)||q<1||q>10000||!validMoney(Number(item.price))||!String(item.name||"").trim())throw Error("Unsupported item quantity/price: "+item.name+". Native sync requires integer pack count.");
-   const prior=old?.items?.find(x=>syncID(x.id)===syncID(item.id))??old?.items?.[i];
+   const prior=syncUUID(item.id)?old?.items?.find(x=>syncID(x.id)===syncID(item.id)):old?.items?.[i];
    const price=prior&&prior.name===item.name&&prior.quantity===q&&Math.abs(prior.unitPrice*q-Number(item.price))<0.0000001?prior.unitPrice:Number(item.price)/q;
    return {id:syncUUID(item.id)?syncID(item.id):prior?.id??uid(),name:item.name,quantity:q,unitPrice:price,category:wireCategory(item.category||tx.category),categoryConfidence:["high","medium","low"].includes(item.confidence)?item.confidence:"medium",...(prior?.sku?{sku:prior.sku}:{}),...(item.subcategory?{subcategory:item.subcategory}:{}),...(item.productAlias?{productAlias:item.productAlias}:{})};
  });
@@ -304,8 +304,10 @@ function validateSyncLedger(input){
  for(const raw of input.records){
   if(!raw||!syncUUID(raw.id)||ids.has(syncID(raw.id))||!syncUUID(raw.revision)||raw.revision!==syncID(raw.revision)||!Array.isArray(raw.ancestors)||raw.ancestors.length>2000||new Set(raw.ancestors).size!==raw.ancestors.length||raw.ancestors.includes(raw.revision)||raw.ancestors.some(x=>!syncUUID(x)||x!==syncID(x)))throw Error("Invalid sync revision");
   const id=syncID(raw.id);ids.add(id);
-  if(raw.transaction!=null){if(syncID(raw.transaction.id)!==id)throw Error("Record ID mismatch");fromWire(raw.transaction);}
-  records.push({id,revision:raw.revision,ancestors:raw.ancestors,transaction:raw.transaction??null});
+  if(raw.transactionJSON!==undefined&&raw.transactionJSON!==null&&typeof raw.transactionJSON!=="string")throw Error("Invalid transaction payload");
+  const payload=raw.transactionJSON!=null?JSON.parse(raw.transactionJSON):raw.transaction??null;
+  if(payload!=null){if(syncID(payload.id)!==id)throw Error("Record ID mismatch");fromWire(payload);}
+  records.push({id,revision:raw.revision,ancestors:raw.ancestors,transaction:payload,transactionJSON:payload==null?null:raw.transactionJSON??JSON.stringify(payload)});
  }
  return {format:"moneylens-sync-1",records};
 }
@@ -327,19 +329,21 @@ function mergeSyncLedgers(local,incoming,policy="reject"){
   else if(ln){if(remote.ancestors.some(x=>!current.ancestors.includes(x)))throw Error("Invalid ancestry");}
   else {
    conflicts.push({id:remote.id,local:current.transaction,incoming:remote.transaction});
-   if(policy!=="reject"){const chosen=policy==="local"?current:remote;map.set(remote.id,{id:remote.id,revision:uid(),ancestors:[...new Set([...current.ancestors,...remote.ancestors,current.revision,remote.revision])].sort(),transaction:chosen.transaction});}
+   if(policy!=="reject"){const chosen=policy==="local"?current:remote;map.set(remote.id,{id:remote.id,revision:uid(),ancestors:[...new Set([...current.ancestors,...remote.ancestors,current.revision,remote.revision])].sort(),transaction:chosen.transaction,transactionJSON:chosen.transactionJSON});}
   }
  }
  return {ledger:validateSyncLedger({format:"moneylens-sync-1",records:[...map.values()]}),conflicts};
 }
-function revisionFor(old,id){return {id,revision:uid(),ancestors:old?[...new Set([...old.ancestors,old.revision])].sort():[],wire:old?.wire??null,dirty:true};}
+function revisionFor(old,id){return {id,revision:uid(),ancestors:old?[...new Set([...old.ancestors,old.revision])].sort():[],wire:old?.wire??null,wireJSON:old?.wireJSON??null,dirty:true};}
 function persistBrowserTransactions(next){
  if(browserStorageBlocked)throw Error("Existing storage is unreadable");
  const previous=new Map(state.transactions.map(t=>[syncID(t.id),t])),old=new Map((browserSyncRecords||[]).map(r=>[r.id,r])),newRows=new Map(next.map(t=>[syncID(t.id),t]));
  if(newRows.size!==next.length)throw Error("Duplicate transaction IDs");
  const records=[];
+ // Seed existing legacy rows before the first mutation so a deletion receives a tombstone.
+ for(const [id] of previous)if(!old.has(id))old.set(id,revisionFor(null,id));
  for(const [id,tx] of newRows){const prior=old.get(id);records.push(prior&&stableJSON(previous.get(id))===stableJSON(tx)?prior:revisionFor(prior,id));}
- for(const [id,prior] of old)if(!newRows.has(id))records.push(previous.has(id)?{...revisionFor(prior,id),wire:null,dirty:false}:prior);
+ for(const [id,prior] of old)if(!newRows.has(id))records.push(previous.has(id)?{...revisionFor(prior,id),wire:null,wireJSON:null,dirty:false}:prior);
  if(records.some(r=>r.ancestors.length>2000))throw Error("Revision history limit");
  localStorage.setItem("moneylens.transactions",JSON.stringify({format:"moneylens-local-1",transactions:next,records}));
  browserSyncRecords=records;state.transactions=next;
@@ -347,16 +351,16 @@ function persistBrowserTransactions(next){
 function prepareBrowserLedger(){
  if(browserStorageBlocked)throw Error("Existing storage is unreadable");
  const map=new Map((browserSyncRecords||[]).map(r=>[r.id,r])),rows=new Map(state.transactions.map(t=>[syncID(t.id),t]));
- for(const [id,tx] of rows){if(!map.has(id))map.set(id,revisionFor(null,id));const r=map.get(id);if(r.dirty||!r.wire)map.set(id,{...r,wire:toWire(tx,r.wire),dirty:false});}
+ for(const [id,tx] of rows){if(!map.has(id))map.set(id,revisionFor(null,id));const r=map.get(id);if(r.dirty||!r.wire){const wire=toWire(tx,r.wire);map.set(id,{...r,wire,wireJSON:JSON.stringify(wire),dirty:false});}}
  const records=[...map.values()];
- const ledger=validateSyncLedger({format:"moneylens-sync-1",records:records.map(r=>({id:r.id,revision:r.revision,ancestors:r.ancestors,transaction:rows.has(r.id)?r.wire:null}))});
+ const ledger=validateSyncLedger({format:"moneylens-sync-1",records:records.map(r=>({id:r.id,revision:r.revision,ancestors:r.ancestors,transaction:rows.has(r.id)?r.wire:null,transactionJSON:rows.has(r.id)?r.wireJSON??JSON.stringify(r.wire):null}))});
  localStorage.setItem("moneylens.transactions",JSON.stringify({format:"moneylens-local-1",transactions:state.transactions,records}));
  browserSyncRecords=records;return ledger;
 }
 function applyBrowserLedger(ledger){
  const current=new Map(state.transactions.map(t=>[syncID(t.id),t])),stamps=new Map((browserSyncRecords||[]).map(r=>[r.id,r]));
  const rows=[],records=[];
- for(const r of ledger.records){if(r.transaction){const existing=current.get(r.id);rows.push(existing&&sameWire(stamps.get(r.id)?.wire,r.transaction)?existing:fromWire(r.transaction));}records.push({id:r.id,revision:r.revision,ancestors:r.ancestors,wire:r.transaction,dirty:false});}
+ for(const r of ledger.records){if(r.transaction){const existing=current.get(r.id);rows.push(existing&&sameWire(stamps.get(r.id)?.wire,r.transaction)?existing:fromWire(r.transaction));}records.push({id:r.id,revision:r.revision,ancestors:r.ancestors,wire:r.transaction,wireJSON:r.transactionJSON,dirty:false});}
  localStorage.setItem("moneylens.transactions",JSON.stringify({format:"moneylens-local-1",transactions:rows,records}));
  browserSyncRecords=records;state.transactions=rows;
 }
@@ -366,7 +370,8 @@ async function syncKey(passphrase,salt){
 }
 async function sealSync(ledger,passphrase){
  if([...passphrase].length<12||!passphrase.trim())throw Error("Use at least 12 characters");
- const plain=new TextEncoder().encode(JSON.stringify(ledger));if(plain.length>50*1024*1024-49)throw Error("Sync file exceeds 50 MB");
+ const portable={format:ledger.format,records:ledger.records.map(r=>({id:r.id,revision:r.revision,ancestors:r.ancestors,transactionJSON:r.transactionJSON??(r.transaction?JSON.stringify(r.transaction):null)}))};
+ const plain=new TextEncoder().encode(JSON.stringify(portable));if(plain.length>50*1024*1024-49)throw Error("Sync file exceeds 50 MB");
  const header=new Uint8Array(21);header.set(new TextEncoder().encode("MLBK2"));header.set(crypto.getRandomValues(new Uint8Array(16)),5);
  const iv=crypto.getRandomValues(new Uint8Array(12)),key=await syncKey(passphrase,header.slice(5));
  const encrypted=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:header,tagLength:128},key,plain));
@@ -376,7 +381,9 @@ async function openSync(bytes,passphrase){
  if(bytes.length<49||bytes.length>50*1024*1024||new TextDecoder().decode(bytes.slice(0,5))!=="MLBK2")throw Error("Unsupported sync file");
  const header=bytes.slice(0,21),key=await syncKey(passphrase,header.slice(5));let plaintext;
  try{plaintext=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.slice(21,33),additionalData:header,tagLength:128},key,bytes.slice(33));}catch{throw Error("Wrong passphrase or damaged sync file");}
- return validateSyncLedger(JSON.parse(new TextDecoder().decode(plaintext)));
+ const payload=JSON.parse(new TextDecoder().decode(plaintext));
+ if(!Array.isArray(payload?.records)||payload.records.some(r=>!Object.prototype.hasOwnProperty.call(r,"transactionJSON")))throw Error("Unsupported sync record encoding");
+ return validateSyncLedger(payload);
 }
 function showSyncDialog(){
  if(document.getElementById("syncDialog"))return;
@@ -467,7 +474,9 @@ function loadTransactions(){
   browserSyncRecords=Array.isArray(saved)?[]:saved.records;
   if(!Array.isArray(browserSyncRecords)||browserSyncRecords.some(r=>!r||typeof r.id!=="string"||!Array.isArray(r.ancestors)))throw Error("Invalid stored revision history");
   browserStorageBlocked=false;
-  return rows.map(tx=>({...tx,date:purchaseDate(tx.date)||tx.date}));
+  const migrated=rows.map(tx=>({...tx,id:syncUUID(tx.id)?tx.id:uid(),date:purchaseDate(tx.date)||tx.date}));
+  if(Array.isArray(saved)&&migrated.some((t,i)=>t.id!==rows[i].id))localStorage.setItem("moneylens.transactions",JSON.stringify(migrated));
+  return migrated;
  }catch(e){browserStorageBlocked=true;browserSyncRecords=[];alert("Stored transactions could not be read. Existing storage has not been cleared.");return [];}
 }
 function saveTransactions(){persistBrowserTransactions(state.transactions);}

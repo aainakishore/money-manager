@@ -141,6 +141,35 @@ public struct SyncRecord: Codable, Hashable, Identifiable {
         self.ancestors = ancestors
         self.transaction = transaction
     }
+
+    // Preserve precise Decimal values while passing through JavaScript's numeric representation.
+    // The web client retains this serialized payload unchanged until the record is edited.
+    private enum CodingKeys: String, CodingKey { case id, revision, ancestors, transactionJSON }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        revision = try c.decode(String.self, forKey: .revision)
+        ancestors = try c.decode([String].self, forKey: .ancestors)
+        if let payload = try c.decodeIfPresent(String.self, forKey: .transactionJSON) {
+            let json = JSONDecoder()
+            json.dateDecodingStrategy = .iso8601
+            transaction = try json.decode(SpendTransaction.self, from: Data(payload.utf8))
+        } else { transaction = nil }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(revision, forKey: .revision)
+        try c.encode(ancestors, forKey: .ancestors)
+        if let transaction {
+            let json = JSONEncoder()
+            json.dateEncodingStrategy = .iso8601
+            json.outputFormatting = [.sortedKeys]
+            try c.encode(String(decoding: json.encode(transaction), as: UTF8.self), forKey: .transactionJSON)
+        } else { try c.encodeNil(forKey: .transactionJSON) }
+    }
 }
 
 public enum SyncConflictPolicy {
