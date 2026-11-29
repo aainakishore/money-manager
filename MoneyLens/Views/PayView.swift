@@ -83,11 +83,11 @@ struct PayView: View {
                                         .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(PrimaryMoneyLensButtonStyle())
+                                .padding(.top, 2)
                                 #if targetEnvironment(macCatalyst)
                                 .disabled(true)
                                 Text("Launch UPI payments on your phone. Mac supports QR preview and recorded payment review.").font(.caption).foregroundStyle(.secondary)
                                 #endif
-                                .padding(.top, 2)
                             }
                         }
                     }

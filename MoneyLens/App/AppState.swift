@@ -5,7 +5,7 @@ import Foundation
 final class AppState: ObservableObject {
     @Published var pendingImportText: String?
     @Published var activeTab: Int = 0
-    enum ImportAction { case manual, chooseFile }
+    enum ImportAction: Equatable { case manual, chooseFile }
     @Published var pendingImportAction: ImportAction?
 
     func requestImport(_ action: ImportAction) {

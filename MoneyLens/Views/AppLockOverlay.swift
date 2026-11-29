@@ -30,7 +30,10 @@ struct AppLockOverlay: View {
                 }
                 .buttonStyle(PrimaryMoneyLensButtonStyle())
                 .disabled(lockManager.isAuthenticating)
-
+                if !lockManager.authenticationError.isEmpty {
+                    Text(lockManager.authenticationError).font(.caption).foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                }
             }
 
             .padding(16)

@@ -19,23 +19,19 @@ struct MoneyLensApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                ContentView()
-                    .environmentObject(store)
-                    .environmentObject(appState)
-                    .environmentObject(lockManager)
-                    .preferredColorScheme(.dark)
-                    .tint(MoneyLensTheme.teal)
-                    .disabled(lockManager.isLocked)
-                    .accessibilityHidden(lockManager.isLocked)
-                    .onOpenURL { url in
-                        handleIncomingURL(url)
-                    }
-
                 if lockManager.isLocked {
                     AppLockOverlay()
                         .environmentObject(lockManager)
+                } else {
+                    ContentView()
+                        .environmentObject(store)
+                        .environmentObject(appState)
+                        .environmentObject(lockManager)
                 }
             }
+            .preferredColorScheme(.dark)
+            .tint(MoneyLensTheme.teal)
+            .onOpenURL { url in handleIncomingURL(url) }
             .task {
                 await lockManager.unlock()
             }
@@ -45,8 +41,12 @@ struct MoneyLensApp: App {
                     if lockManager.isLocked {
                         Task { await lockManager.unlock() }
                     }
-                case .background, .inactive:
+                case .background:
                     lockManager.lockIfNeeded()
+                case .inactive:
+                    #if !targetEnvironment(macCatalyst)
+                    lockManager.lockIfNeeded()
+                    #endif
                 @unknown default:
                     break
                 }
@@ -69,7 +69,7 @@ struct MoneyLensApp: App {
                 Button("Insights") { appState.activeTab = 3 }.keyboardShortcut("4", modifiers: .command).disabled(lockManager.isLocked)
                 Button("Sync & backups") { appState.activeTab = 7 }.keyboardShortcut("5", modifiers: .command).disabled(lockManager.isLocked)
                 Divider()
-                Button("Lock MoneyLens") { lockManager.activatePanicLock() }.keyboardShortcut("l", modifiers: [.command, .shift])
+                Button("Lock MoneyLens") { lockManager.lockNow() }.keyboardShortcut("l", modifiers: [.command, .shift]).disabled(lockManager.isLocked)
             }
         }
         #endif

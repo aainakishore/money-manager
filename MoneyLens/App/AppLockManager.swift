@@ -5,6 +5,7 @@ import LocalAuthentication
 final class AppLockManager: ObservableObject {
     @Published private(set) var isLocked: Bool
     @Published private(set) var isAuthenticating = false
+    @Published private(set) var authenticationError = ""
     @Published var panicLockActive: Bool = false
     @Published var hideSensitiveValues: Bool = false
 
@@ -14,7 +15,9 @@ final class AppLockManager: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if defaults.object(forKey: enabledKey) == nil {
-            defaults.set(true, forKey: enabledKey)
+            // Do not enable a lock on first launch if the device has no credentials.
+            let context = LAContext()
+            defaults.set(context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil), forKey: enabledKey)
         }
         self.isLocked = defaults.bool(forKey: enabledKey)
     }
@@ -31,6 +34,11 @@ final class AppLockManager: ObservableObject {
         if isEnabled {
             isLocked = true
         }
+    }
+
+    func lockNow() {
+        panicLockActive = true
+        isLocked = true
     }
 
     func activatePanicLock() {
@@ -54,6 +62,7 @@ final class AppLockManager: ObservableObject {
             return
         }
 
+        authenticationError = ""
         isAuthenticating = true
         defer { isAuthenticating = false }
 
@@ -65,6 +74,7 @@ final class AppLockManager: ObservableObject {
         guard context.canEvaluatePolicy(policy, error: &error) else {
             // Authentication unavailable must not bypass an explicitly enabled lock.
             isLocked = true
+            authenticationError = "Device authentication is unavailable. Configure a device password or passcode and try again."
             return
         }
 
@@ -74,8 +84,10 @@ final class AppLockManager: ObservableObject {
                 localizedReason: "Unlock MoneyLens financial records"
             )
             isLocked = !ok
+            if ok { panicLockActive = false }
         } catch {
             isLocked = true
+            authenticationError = "Authentication was not completed. Try again."
         }
     }
 }

@@ -102,7 +102,16 @@ struct ContentView: View {
             .frame(width: 218)
             .background(MoneyLensTheme.elevated)
             Divider()
-            desktopDestination.frame(maxWidth: .infinity, maxHeight: .infinity)
+            ZStack {
+                if appState.activeTab != 2 {
+                    desktopDestination
+                }
+                // Retain a receipt draft while the user checks another desktop screen.
+                ImportView()
+                    .opacity(appState.activeTab == 2 ? 1 : 0)
+                    .allowsHitTesting(appState.activeTab == 2)
+                    .accessibilityHidden(appState.activeTab != 2)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 920, minHeight: 620)
         .background(MoneyLensTheme.background)
@@ -131,14 +140,13 @@ struct ContentView: View {
     @ViewBuilder private var desktopDestination: some View {
         switch appState.activeTab {
         case 1: TransactionsView()
-        case 2: ImportView()
-        case 3: InsightsView()
+         case 3: InsightsView()
         case 4: MarketPulseView()
         case 5: CoachView()
         case 6: PayView()
         case 7: SourcesView()
         case 8: PortfolioView()
-        case 9: BillsCockpitView()
+        case 9: NavigationStack { BillsCockpitView() }
         case 10: NavigationStack { SecurityCenterView() }
         default: DashboardView()
         }

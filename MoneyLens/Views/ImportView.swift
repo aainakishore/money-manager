@@ -40,7 +40,8 @@ struct ImportView: View {
                             inputCard
                             dropZone
                         }.frame(maxWidth: .infinity, alignment: .topLeading)
-                        reviewPanel.frame(maxWidth: .infinity, alignment: .topLeading)
+                        VStack(alignment: .leading, spacing: 12) { reviewPanel }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
                     #else
                     inputCard
@@ -109,6 +110,7 @@ struct ImportView: View {
             Button("Discard review", role: .destructive) {
                 self.parsedTransaction = nil
                 statusMessage = "Review discarded. No expense was saved."
+                consumePendingImport()
             }
         } else {
             #if targetEnvironment(macCatalyst)
@@ -258,6 +260,10 @@ struct ImportView: View {
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return
         }
+        guard !isReadingImage, parsedTransaction == nil else {
+            statusMessage = "Another receipt is waiting. Finish or discard this review first."
+            return
+        }
 
         receiptText = text
         importedViaURL = true
@@ -330,6 +336,7 @@ struct ImportView: View {
         }
         parsedTransaction = nil
         statusMessage = "Imported \(transaction.merchant) order."
+        consumePendingImport()
     }
 
     private func applyConfirmedCategories(_ confirmed: [LineItem], to tx: SpendTransaction) {
