@@ -69,7 +69,7 @@ function categoryMeta(catId) {
 }
 
 function colorForMerchant(name) {
-  const l = name.toLowerCase();
+  const l = String(name??"").toLowerCase();
   if (l.includes("cred"))    return RED;
   if (l.includes("amazon"))  return PURP;
   if (l.includes("blinkit")) return TEAL;
@@ -130,18 +130,38 @@ async function ensurePDFJS() {
   _pdfJSReady = true;
 }
 
-async function extractPDFText(file) {
-  await ensurePDFJS();
-  const buf  = await file.arrayBuffer();
-  const pdf  = await window.pdfjsLib.getDocument({ data: buf }).promise;
-  const pages = [];
-  for (let p = 1; p <= pdf.numPages; p++) {
-    const page    = await pdf.getPage(p);
-    const content = await page.getTextContent();
-    // Join items with space; new line between pages
-    pages.push(content.items.map(i => i.str).join(" "));
-  }
-  return pages.join("\n");
+let ocrLoading;
+async function extractImageText(file,progress=()=>{}){
+ if(!window.Tesseract){if(!ocrLoading)ocrLoading=loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js").catch(e=>{ocrLoading=null;throw e;});await ocrLoading;}
+ const worker=await window.Tesseract.createWorker("eng",1,{logger:m=>{if(m.status==="recognizing text")progress("Recognizing text "+Math.round((m.progress||0)*100)+"%");},workerPath:"https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js",corePath:"https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1",langPath:"https://tessdata.projectnaptha.com/4.0.0"});
+ try{const result=await worker.recognize(file);return result.data.text;}finally{await worker.terminate();}
+}
+async function extractPDFText(file,progress=()=>{}){
+ await ensurePDFJS();
+ const pdf=await window.pdfjsLib.getDocument({data:await file.arrayBuffer(),isEvalSupported:false}).promise;
+ const pages=[];
+ try{
+   for(let p=1;p<=pdf.numPages;p++){
+     progress("Reading PDF page "+p+"/"+pdf.numPages);
+     const page=await pdf.getPage(p),content=await page.getTextContent(),rows=[];
+     for(const item of content.items){
+       if(!item.str)continue;
+       const x=item.transform[4],y=item.transform[5];
+       let row=rows.find(r=>Math.abs(r.y-y)<3);
+       if(!row){row={y,cells:[]};rows.push(row);}
+       row.cells.push({x,text:item.str});
+     }
+     let pageText=rows.sort((a,b)=>b.y-a.y).map(r=>r.cells.sort((a,b)=>a.x-b.x).map(c=>c.text).join("  ")).join("\n");
+     if(pageText.replace(/\s/g,"").length<25){
+       const canvas=document.createElement("canvas"),viewport=page.getViewport({scale:1.7});
+       canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+       await page.render({canvasContext:canvas.getContext("2d"),viewport}).promise;
+       try{pageText=await extractImageText(canvas,progress);}finally{canvas.width=0;canvas.height=0;}
+     }
+     pages.push(pageText);page.cleanup();
+   }
+   return pages.join("\n");
+ }finally{await pdf.destroy();}
 }
 
 // ─── Sample data ──────────────────────────────────────────────────────────────
@@ -208,12 +228,69 @@ const state = {
 
 // ─── Persistence ──────────────────────────────────────────────────────────────
 function uid() { return crypto.randomUUID(); }
+function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+
+function localDate(d=new Date()){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");}
+
+function purchaseDate(text){
+  const months=["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+  const valid=(y,m,d)=>{const x=new Date(+y,+m-1,+d);return x.getFullYear()===+y&&x.getMonth()===+m-1&&x.getDate()===+d?localDate(x):"";};
+  const lines=String(text).split(/\n/);
+  const candidates=[...lines.filter(l=>/\b(?:invoice|order|purchase|transaction|payment)\s*date\b/i.test(l)),...lines];
+  for(const l of candidates){
+    let m=l.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+    if(m){const d=valid(m[1],m[2],m[3]);if(d)return d;}
+    m=l.match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})\b/);
+    if(m){const d=valid(m[3],m[2],m[1]);if(d)return d;}
+    m=l.match(/\b(\d{1,2})[\s-]+([a-z]{3,9})[\s,-]+(\d{4})\b/i);
+    if(m){const n=months.indexOf(m[2].slice(0,3).toLowerCase());if(n>=0){const d=valid(m[3],n+1,m[1]);if(d)return d;}}
+    m=l.match(/\b([a-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})\b/i);
+    if(m){const n=months.indexOf(m[1].slice(0,3).toLowerCase());if(n>=0){const d=valid(m[3],n+1,m[2]);if(d)return d;}}
+  }
+  return "";
+}
+
+function extractTotal(text){
+ const priorities=[/^(?:grand\s+total|net\s+(?:payable|amount)|amount\s+(?:paid|payable|due)|total\s+(?:paid|payable|amount)|order\s+total|bill\s+total)\b/i,/^(?:invoice\s+total|invoice\s+value)\b/i,/^total\b(?!\s+(?:tax|gst|discount|items|quantity))/i];
+ const lines=String(text).split(/\n/).map(x=>x.trim());
+ for(const re of priorities){for(let i=lines.length-1;i>=0;i--){if(!re.test(lines[i]))continue;const tail=lines[i].replace(re,"");const match=tail.match(/(?:₹|rs\.?|inr)?\s*([0-9][0-9,]*(?:\.\d{1,2})?)\s*$/i)||lines[i+1]?.match(/^(?:₹|rs\.?|inr)?\s*([0-9][0-9,]*(?:\.\d{1,2})?)$/i);if(match)return Number(match[1].replaceAll(",",""));}}
+ return null;
+}
+
+function productObservation(item){
+ const original=String(item.name??"").trim();
+ if(!original||/^payment to\b/i.test(original)||!(Number(item.price)>0))return null;
+ const quantity=Number(item.quantity??1);
+ if(!Number.isFinite(quantity)||quantity<=0)return null;
+ // Separate explicitly supplied pack size from pack count. Preserve brand/variant.
+ const m=original.match(/\s*(\d+(?:\.\d+)?)\s*(kg|g|gm|grams?|ml|l|litres?|pcs?|pieces?|pack)\s*$/i);
+ let name=original,unit="unspecified",size=quantity;
+ if(m){let n=Number(m[1]);const u=m[2].toLowerCase();if(!n)return null;name=original.slice(0,m.index).trim();
+   if(/^(g|gm|grams?)$/.test(u)){unit="kg";n/=1000;}else if(u==="kg"){unit="kg";}else if(u==="ml"){unit="L";n/=1000;}else if(/^(l|litres?)$/.test(u)){unit="L";}else if(u==="pack"){unit="pack";}else{unit="pc";}
+   size=n*quantity;
+ }
+ const norm=name.normalize("NFKC").toLowerCase().replace(/\s+/g," ").trim();
+ if(!norm||!size)return null;
+ // Missing pack size is kept distinct from measured observations.
+ return {key:norm+"|"+unit,name,unit,price:Number(item.price)/size};
+}
+
+function validateExpense(tx){
+ if(!String(tx.merchant||"").trim()||/^unknown$/i.test(tx.merchant.trim()))return "Enter the merchant name.";
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(tx.date||"")||purchaseDate(tx.date)!==tx.date)return "Choose the actual purchase date.";
+ if(!Number.isFinite(tx.amount)||tx.amount<=0)return "Enter a positive amount paid.";
+ if((tx.items||[]).some(i=>!i.name.trim()||!Number.isFinite(i.price)||i.price<=0||!Number.isFinite(i.quantity)||i.quantity<=0))return "Each item needs a name, positive quantity and price.";
+ return "";
+}
 
 function loadTransactions() {
   try {
-    const saved = JSON.parse(localStorage.getItem("moneylens.transactions") ?? "null");
-    return Array.isArray(saved) && saved.length ? saved : DEFAULT_TRANSACTIONS;
-  } catch { return DEFAULT_TRANSACTIONS; }
+    const raw=localStorage.getItem("moneylens.transactions");
+    if(raw===null)return [];
+    const saved=JSON.parse(raw);
+    if(!Array.isArray(saved))throw Error("Invalid data");
+    return saved.map(tx=>({...tx,date:purchaseDate(tx.date)||tx.date}));
+  } catch(e) { alert("Stored transactions could not be read. Existing storage has not been cleared."); return []; }
 }
 
 function saveTransactions() {
@@ -234,7 +311,7 @@ function saveLearnedRule(keyword, category) {
 }
 
 // ─── Formatting ───────────────────────────────────────────────────────────────
-function fmt(n) { return "₹" + Math.round(n).toLocaleString("en-IN"); }
+function fmt(n) { return "₹" + Number(n).toLocaleString("en-IN",{maximumFractionDigits:2}); }
 
 // ─── Category inference ───────────────────────────────────────────────────────
 const CATEGORY_RULES = [
@@ -244,7 +321,7 @@ const CATEGORY_RULES = [
   ["Beauty",        ["serum","toner","moisturiser","moisturizer","sunscreen","spf","face wash","cleanser","shampoo","conditioner","hair mask","hair oil","body wash","soap","scrub","lip balm","lipstick","foundation","mascara","eyeliner","kajal","nail polish","perfume","deodorant","salon","academy","haircut","kojic","glutathione","arbutin","niacinamide","retinol","dettol","handwash","sanitiser","sanitizer"]],
   ["Supplements",   ["protein","whey","casein","creatine","pre-workout","bcaa","amino","vitamin","multivitamin","omega","fish oil","magnesium","zinc","calcium","collagen","probiotic","moringa","ashwagandha","carbamide","almond","chia seed","flaxseed","makhana"]],
   ["Food",          ["swiggy","zomato","biryani","pizza","burger","sandwich","wrap","shawarma","kebab","tikka","grill","pasta","noodle","maggi","coffee","chai","tea","juice","smoothie","milkshake","lassi","paneer","roti","naan","paratha","dosa","idli","samosa","restaurant","cafe","bakery","meal","thali","snack","chocolate","biscuit","cookie","chips","popcorn","candy","ice cream","cake","pastry","dessert"]],
-  ["Groceries",     ["blinkit","zepto","bigbasket","jiomart","milk","curd","yogurt","butter","ghee","cheese","bread","egg","atta","flour","rice","dal","pulses","lentil","salt","sugar","oil","mustard","vinegar","sauce","ketchup","pickle","jam","honey","onion","potato","tomato","garlic","ginger","carrot","broccoli","cabbage","capsicum","cucumber","spinach","peas","mango","banana","apple","orange","lemon","coconut","litchi","lychee","grapes","watermelon","papaya","masala","spice","turmeric","cumin","coriander","pepper","oats","cornflakes","muesli","poha","detergent","dishwash","tissue","toilet paper","garbage bag"]],
+  ["Groceries",     ["blinkit","zepto","bigbasket","jiomart","dmart","instamart","milkbasket","persimmon","avocado","milk","curd","yogurt","butter","ghee","cheese","bread","egg","atta","flour","rice","dal","pulses","lentil","salt","sugar","oil","mustard","vinegar","sauce","ketchup","pickle","jam","honey","onion","potato","tomato","garlic","ginger","carrot","broccoli","cabbage","capsicum","cucumber","spinach","peas","mango","banana","apple","orange","lemon","coconut","litchi","lychee","grapes","watermelon","papaya","masala","spice","turmeric","cumin","coriander","pepper","oats","cornflakes","muesli","poha","detergent","dishwash","tissue","toilet paper","garbage bag"]],
   ["Clothing",      ["shirt","t-shirt","tshirt","top","blouse","kurta","jeans","trouser","pant","shorts","skirt","dress","saree","shoe","sandal","slipper","sneaker","boot","myntra","fabric","linen","cotton","polyester","stitch","tailor","ethnic","leggings","hoodie","sweater","jacket","coat","innerwear","socks","cap","hat"]],
   ["Electronics",   ["charger","cable","earphone","headphone","earbuds","laptop","keyboard","mouse","tablet","monitor","speaker","router","power bank","webcam","pen drive","hard drive","ram","ssd","gpu","processor"]],
   ["Medical",       ["medicine","tablet","capsule","syrup","drops","doctor","clinic","hospital","pharmacy","chemist","band aid","bandage","thermometer","bp monitor","glucometer","nebuliser"]],
@@ -258,9 +335,9 @@ const CATEGORY_RULES = [
 function inferCategoryWithConfidence(text) {
   const v = text.toLowerCase();
   for (const [kw, cat] of learnedRules()) {
-    if (v.includes(kw)) return { category: cat, confidence: "high" };
+    if (kw && v.includes(kw)) return { category: cat, confidence: "high" };
   }
-  const match = CATEGORY_RULES.find(([, words]) => words.some(w => v.includes(w)));
+  const match = CATEGORY_RULES.find(([, words]) => words.some(w => (" "+v.replace(/[^a-z0-9]+/g," ")+" ").includes(" "+w+" ") || (w.length>3 && v.includes(w))));
   if (match) return { category: match[0], confidence: "medium" };
   if (/\b(lip |lash |brow |blush|contour|primer|concealer|highlighter|bronzer)\b/i.test(v)) return { category: "Beauty", confidence: "medium" };
   if (/\b(wash|clean|care|groom|hygien|lotion|gel|foam|spray|powder|wipe|pad|tampon|razor|blade)\b/i.test(v)) return { category: "Beauty", confidence: "medium" };
@@ -279,20 +356,12 @@ function dominantCategory(items) {
 }
 
 // ─── Merchant detection ───────────────────────────────────────────────────────
-function detectMerchantName(text) {
-  const lower = text.toLowerCase();
-  const known = [
-    ["Blinkit", ["blinkit","blink commerce"]],
-    ["Amazon",  ["amazon"]],
-    ["Swiggy",  ["swiggy"]],
-    ["Zomato",  ["zomato","eternal"]],
-    ["Myntra",  ["myntra"]],
-    ["Nykaa",   ["nykaa"]],
-    ["CRED",    ["cred"]],
-    ["Paytm",   ["paytm"]],
-    ["Zepto",   ["zepto"]]
-  ];
-  return known.find(([, sigs]) => sigs.some(s => lower.includes(s)))?.[0] ?? "Unknown";
+function detectMerchantName(text){
+ const lower=String(text).toLowerCase();
+ const known=[["DMart",/\bd[\s-]?mart\b|avenue supermarts/],["Blinkit",/blinkit|blink commerce/],["Instamart",/instamart/],["MilkBasket",/milk\s*basket/],["BigBasket",/big\s*basket/],["JioMart",/jio\s*mart/],["Zepto",/zepto/],["Amazon",/amazon/],["Swiggy",/swiggy/],["Zomato",/zomato|eternal limited/],["Myntra",/myntra/],["Nykaa",/nykaa/],["Flipkart",/flipkart/],["CRED",/\bcred\b/],["Paytm",/paytm/]];
+ const k=known.find(([,re])=>re.test(lower));if(k)return k[0];
+ const m=String(text).match(/^(?:merchant|seller|sold by|store|business name|payee|to)\s*:\s*(.{2,100})$/im);
+ return m?m[1].trim():"";
 }
 
 // ─── Format detection ─────────────────────────────────────────────────────────
@@ -307,10 +376,11 @@ function detectFormat(text) {
 
 // ─── Parser entry ─────────────────────────────────────────────────────────────
 function parseReceipt(text) {
-  const fmt_ = detectFormat(text);
-  if (fmt_ === "upi")   return parseUPIPayment(text);
-  if (fmt_ === "pdf")   return parsePDFInvoice(text);
-  return parseOrderSummary(text);
+ const source=String(text??"").trim();if(!source)return null;
+ if(detectFormat(source)==="upi"){
+   const result=parseUPIPayment(source);if(result){result.date=purchaseDate(source);result.merchant=result.merchant==="Unknown"?"":result.merchant;result.rawText=source;result.createdAt=new Date().toISOString();return result;}
+ }
+ return parseOrderSummary(source);
 }
 
 // ─── UPI parser ───────────────────────────────────────────────────────────────
@@ -366,107 +436,47 @@ function parsePDFInvoice(text) {
 }
 
 // ─── Order summary parser ─────────────────────────────────────────────────────
-function parseOrderSummary(text) {
-  let merchant = detectMerchantName(text);
-  if (merchant === "Unknown") {
-    const lower = text.toLowerCase();
-    if (lower.includes("luckybite") || lower.includes("swiggy one") || lower.includes("bill total")) merchant = "Swiggy";
-    else if (lower.includes("eternal") || lower.includes("getoff") || lower.includes("zomato gold")) merchant = "Zomato";
-  }
-
-  const totalMatch = text.match(
-      /(?:bill\s+total|grand\s+total|order\s+total|total\s+paid|amount\s+paid|net\s+payable|total)[:\s\n]+(?:rs\.?|₹|inr)?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i
-  ) || text.match(
-      /(?:grand\s+total|total)[:\s]*\n\s*₹([0-9,]+(?:\.[0-9]{1,2})?)/i
-  );
-
-  const itemRegex = /^(.+?)\s+(?:x\s*(\d+)\s+)?(?:rs\.?|₹|inr)\s*([0-9,]+(?:\.[0-9]{1,2})?)/gim;
-
-  const blocked = [
-    "total", "paid", "order", "invoice", "tax", "gst", "delivery", "discount",
-    "coupon", "platform", "packaging", "restaurant packaging", "handling",
-    "membership", "express", "surge", "grand", "item(s)", "item total",
-    "subtotal", "marketplace", "shipping", "arriving", "ship to", "sold by",
-    "payment method", "amount", "free delivery", "extra discount", "taxes",
-    "bill total", "net payable", "restaurant pack",
-    merchant.toLowerCase()
-  ];
-
-  const items = [];
-  let match;
-  while ((match = itemRegex.exec(text)) !== null) {
-    let name = match[1].trim().replace(/\s+\d+\s*$/, "");
-    const quantity = Number(match[2] ?? 1);
-    const unitPrice = Number(match[3].replaceAll(",", ""));
-    if (name.length > 3 && !blocked.some(w => name.toLowerCase().startsWith(w))) {
-      const { category, confidence } = inferCategoryWithConfidence(name);
-      items.push({ name, price: unitPrice * quantity, quantity, category, confidence });
-    }
-  }
-
-  // Amazon fallback
-  if (items.length === 0 && merchant === "Amazon") {
-    const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
-    const arrivingIdx = lines.findIndex(l => /^arriving/i.test(l));
-    const productLines = arrivingIdx >= 0 ? lines.slice(arrivingIdx + 1) : lines;
-    const skipRe = /^(ship\s+to|sold\s+by|payment|order|aaina|tinsel|pune|india|maharashtra|tower|hinjawadi|\d{3,}|[a-z0-9._%+-]+@)/i;
-    const productLine = productLines.find(l =>
-        l.length > 20 &&
-        !skipRe.test(l) &&
-        !/(?:₹|rs\.?|inr|\bsubtotal\b|\btotal\b|\bshipping\b|\bmarketplace\b)/i.test(l)
-    );
-    if (productLine && totalMatch) {
-      const name = (productLine.split("|")[0]).trim().slice(0, 120);
-      const { category, confidence } = inferCategoryWithConfidence(name);
-      items.push({ name, price: Number(totalMatch[1].replaceAll(",", "")), quantity: 1, category, confidence });
-    }
-  }
-
-  // Deduplicate
-  const seenNames = new Set();
-  const deduped = items.filter(i => {
-    const k = i.name.toLowerCase().trim();
-    if (seenNames.has(k)) return false;
-    seenNames.add(k);
-    return true;
-  });
-  items.length = 0;
-  deduped.forEach(i => items.push(i));
-
-  const amount = totalMatch
-      ? Number(totalMatch[1].replaceAll(",", ""))
-      : items.reduce((s, i) => s + i.price, 0);
-  const category = dominantCategory(items) ?? inferCategory(merchant);
-  return { id: uid(), merchant, amount, date: "Today", category, items };
+function parseOrderSummary(text){
+ const merchant=detectMerchantName(text),items=[];
+ const excluded=/^(?:total|sub\s*total|grand|paid|order|invoice|tax|gst|cgst|sgst|igst|delivery|discount|coupon|platform|packaging|handling|shipping|amount|net payable|payment|sold by|seller|merchant|ship to|date|round off|bill total)\b/i;
+ for(const raw of String(text).split(/\n/)){
+   const line=raw.trim();
+   if(!line||excluded.test(line))continue;
+   const m=line.match(/^(.+?)\s+(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)\s*$/i)||line.match(/^(.+?)\s{2,}([\d,]+(?:\.\d{1,2})?)\s*$/);
+   if(!m)continue;
+   let name=m[1].trim();if(name.length<2||!/[a-z]/i.test(name)||/^(?:\d{1,2}\s+[a-z]{3,9}\s+\d{4})$/i.test(name))continue;
+   let quantity=1;const q=name.match(/\s+[x×]\s*(\d+(?:\.\d+)?)$/i);if(q){quantity=Number(q[1]);name=name.slice(0,q.index).trim();}
+   const price=Number(m[2].replaceAll(",",""));if(!(price>0)||!(quantity>0))continue;
+   const {category,confidence}=inferCategoryWithConfidence(name);
+   items.push({name,price,quantity,category,confidence});
+ }
+ const total=extractTotal(text);
+ const amount=total??items.reduce((n,i)=>n+i.price,0);
+ return {id:uid(),merchant,amount,date:purchaseDate(text),category:dominantCategory(items)??inferCategory(merchant),items,source:"receipt",rawText:String(text),createdAt:new Date().toISOString()};
 }
 
 // ─── Duplicate detection ──────────────────────────────────────────────────────
 function findDuplicate(candidate) {
   return state.transactions.find(tx =>
       tx.merchant === candidate.merchant &&
-      Math.round(tx.amount) === Math.round(candidate.amount) &&
+      Math.round(tx.amount*100) === Math.round(candidate.amount*100) &&
       tx.date === candidate.date
   );
 }
 
 // ─── Analytics ────────────────────────────────────────────────────────────────
-function totalsByCategory() {
-  const totals = new Map();
-  for (const tx of state.transactions) {
-    const validItems = (tx.items || []).filter(i => i.price > 0 && i.price < tx.amount);
-    const source = validItems.length > 0 ? validItems : [{ price: tx.amount, category: tx.category }];
-    for (const item of source) {
-      const cat = item.category ?? tx.category;
-      totals.set(cat, (totals.get(cat) ?? 0) + item.price);
-    }
-  }
-  return [...totals.entries()]
-      .map(([id, value]) => {
-        const meta = categoryMeta(id);
-        return { id, name: meta.name, value, emoji: meta.emoji, color: meta.color };
-      })
-      .sort((a, b) => b.value - a.value)
-      .slice(0, 8);
+function totalsByCategory(){
+ const totals=new Map();
+ const add=(cat,n)=>totals.set(cat,(totals.get(cat)||0)+n);
+ for(const tx of state.transactions){
+   const paid=Math.round(Number(tx.amount)*100);if(!Number.isFinite(paid)||paid<0)continue;
+   const items=(tx.items||[]).filter(i=>Number(i.price)>0&&Number.isFinite(Number(i.price)));
+   const sum=items.reduce((n,i)=>n+Math.round(Number(i.price)*100),0);
+   if(sum>paid||!sum){add(tx.category||"Other",paid);continue;}
+   for(const i of items)add(i.category||tx.category||"Other",Math.round(Number(i.price)*100));
+   if(paid>sum)add(tx.category||"Other",paid-sum);
+ }
+ return [...totals].map(([id,value])=>{const meta=categoryMeta(id);return {id,name:meta.name,value:value/100,emoji:meta.emoji,color:meta.color};}).sort((a,b)=>b.value-a.value);
 }
 
 function totalsByMerchant() {
@@ -479,32 +489,21 @@ function totalsByMerchant() {
 }
 
 // ─── Price-change insights ────────────────────────────────────────────────────
-function computePriceInsights(transactions, minPct = 10) {
-  const history = new Map();
-  for (const tx of transactions) {
-    for (const item of tx.items || []) {
-      if (!item.price || item.price <= 0) continue;
-      const unitPrice = item.price / (item.quantity || 1);
-      const norm = item.name.toLowerCase()
-          .replace(/\s*\(.*?\)/g, "").replace(/\s+/g, " ").trim().slice(0, 40);
-      const key = `${tx.merchant}|${norm}`;
-      if (!history.has(key)) history.set(key, []);
-      history.get(key).push({ price: unitPrice, date: tx.date || "Today", name: item.name, merchant: tx.merchant });
-    }
-  }
-  const alerts = [];
-  for (const [, events] of history) {
-    if (events.length < 2) continue;
-    const ordered = [...events].reverse();
-    const prev   = ordered[ordered.length - 2];
-    const latest = ordered[ordered.length - 1];
-    if (prev.price <= 0) continue;
-    const pct = ((latest.price - prev.price) / prev.price) * 100;
-    if (pct >= minPct) {
-      alerts.push({ itemName: latest.name, merchant: latest.merchant, prevPrice: prev.price, latestPrice: latest.price, pct: Math.round(pct) });
-    }
-  }
-  return alerts.sort((a, b) => b.pct - a.pct);
+function computePriceInsights(transactions){
+ const history=new Map();
+ for(const tx of transactions)for(const item of tx.items||[]){
+   const p=productObservation(item);if(!p)continue;
+   if(!history.has(p.key))history.set(p.key,[]);
+   history.get(p.key).push({...p,merchant:tx.merchant||"Unconfirmed merchant",date:tx.date||"",createdAt:tx.createdAt||"",transactionId:tx.id});
+ }
+ const alerts=[];
+ for(const events of history.values()){
+   const ordered=events.filter(e=>/^\d{4}-\d{2}-\d{2}$/.test(e.date)).sort((a,b)=>a.date.localeCompare(b.date)||a.createdAt.localeCompare(b.createdAt));
+   if(new Set(ordered.map(e=>e.transactionId)).size<2)continue;
+   const latest=ordered.at(-1),prev=[...ordered].reverse().find(e=>e.transactionId!==latest.transactionId);if(!prev)continue;
+   alerts.push({itemName:latest.name,merchant:latest.merchant,prevPrice:prev.price,latestPrice:latest.price,pct:Math.round((latest.price-prev.price)/prev.price*100),unit:latest.unit,events:ordered});
+ }
+ return alerts.sort((a,b)=>Math.abs(b.pct)-Math.abs(a.pct));
 }
 
 // ─── Transaction row ──────────────────────────────────────────────────────────
@@ -514,14 +513,14 @@ function transactionRow(tx, showDelete = false) {
   const color = meta.color;
   const emoji = meta.emoji;
   return `
-    <div class="tx-row" data-id="${tx.id}">
-      <div class="tx-icon" style="background:${color}22;color:${color};font-size:17px;line-height:1">${emoji}</div>
+    <div class="tx-row" data-id="${esc(tx.id)}">
+      <div class="tx-icon" style="background:${color}22;color:${color};font-size:17px;line-height:1">${esc(emoji)}</div>
       <div class="tx-meta">
-        <strong>${tx.merchant}</strong>
-        <span>${(tx.items || []).length} items — ${tx.date}</span>
+        <strong>${esc(tx.merchant||"Unconfirmed merchant")}</strong>
+        <span>${(tx.items || []).length} items — ${esc(tx.date||"Date needs confirmation")}</span>
       </div>
       <div class="tx-amount">${fmt(tx.amount)}</div>
-      ${showDelete ? `<button data-delete="${tx.id}" aria-label="Delete" style="background:none;border:none;color:rgba(239,68,68,.7);font-size:16px;padding:4px 6px;cursor:pointer">✕</button>` : ""}
+      ${showDelete ? `<button data-delete="${esc(tx.id)}" aria-label="Delete" style="background:none;border:none;color:rgba(239,68,68,.7);font-size:16px;padding:4px 6px;cursor:pointer">✕</button>` : ""}
     </div>`;
 }
 
@@ -570,7 +569,7 @@ function showChartDetailSheet(categories, total, transactions) {
   const MONTH_ORDER = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   const byMonth = new Map();
   for (const tx of transactions) {
-    const month = (tx.date || "").split(" ")[0];
+    const month = /^\d{4}-\d{2}-\d{2}$/.test(tx.date||"") ? tx.date.slice(0,7) : "Unconfirmed";
     if (month && MONTH_ORDER.includes(month)) byMonth.set(month, (byMonth.get(month) ?? 0) + tx.amount);
   }
   const sortedMonths = [...byMonth.entries()].sort((a, b) => MONTH_ORDER.indexOf(a[0]) - MONTH_ORDER.indexOf(b[0]));
@@ -616,8 +615,8 @@ function showChartDetailSheet(categories, total, transactions) {
     const pct = total ? ((cat.value / total) * 100).toFixed(1) : 0;
     return `
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
-        <span style="font-size:16px;width:22px;text-align:center;flex-shrink:0">${cat.emoji}</span>
-        <span style="font-size:11px;color:rgba(240,242,245,.72);width:84px;flex-shrink:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${cat.name}</span>
+        <span style="font-size:16px;width:22px;text-align:center;flex-shrink:0">${esc(cat.emoji)}</span>
+        <span style="font-size:11px;color:rgba(240,242,245,.72);width:84px;flex-shrink:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(cat.name)}</span>
         <div style="flex:1;height:5px;background:rgba(255,255,255,.08);border-radius:3px;overflow:hidden">
           <div style="height:100%;width:${pct}%;background:${cat.color};border-radius:3px;transition:width .4s ease"></div>
         </div>
@@ -630,7 +629,7 @@ function showChartDetailSheet(categories, total, transactions) {
   const trendHtml = sortedMonths.length >= 2
       ? sortedMonths.map(([month, val]) => `
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:7px">
-          <span style="font-size:10px;color:rgba(240,242,245,.46);width:28px;flex-shrink:0">${month}</span>
+          <span style="font-size:10px;color:rgba(240,242,245,.46);width:28px;flex-shrink:0">${esc(month)}</span>
           <div style="flex:1;height:8px;background:rgba(255,255,255,.07);border-radius:4px;overflow:hidden">
             <div style="height:100%;width:${Math.round((val / maxMonthVal) * 100)}%;background:${TEAL};border-radius:4px"></div>
           </div>
@@ -644,10 +643,10 @@ function showChartDetailSheet(categories, total, transactions) {
         const meta = categoryMeta(item.category);
         return `
           <div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-top:.5px solid rgba(255,255,255,.06)">
-            <span style="font-size:15px;flex-shrink:0">${meta.emoji}</span>
+            <span style="font-size:15px;flex-shrink:0">${esc(meta.emoji)}</span>
             <div style="min-width:0;flex:1">
-              <div style="font-size:11px;color:#f0f2f5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${item.name}</div>
-              <div style="font-size:9px;color:rgba(240,242,245,.4)">${item.merchant} · ${meta.name}</div>
+              <div style="font-size:11px;color:#f0f2f5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(item.name)}</div>
+              <div style="font-size:9px;color:rgba(240,242,245,.4)">${esc(item.merchant)} · ${esc(meta.name)}</div>
             </div>
             <span style="font-size:12px;font-weight:700;color:#f0f2f5;flex-shrink:0">${fmt(item.price)}</span>
           </div>`;
@@ -857,8 +856,8 @@ function dashboard() {
           ${categories.slice(0, 5).map(cat => `
             <div class="legend-row">
               <div class="legend-left">
-                <span style="font-size:13px">${cat.emoji}</span>
-                <span>${cat.name}</span>
+                <span style="font-size:13px">${esc(cat.emoji)}</span>
+                <span>${esc(cat.name)}</span>
               </div>
               <div class="amount">${fmt(cat.value)}</div>
             </div>`).join("")}
@@ -869,7 +868,7 @@ function dashboard() {
       <div class="section-label">Top merchants</div>
       ${merchants.map(m => `
         <div class="merchant-bar">
-          <div class="bar-head"><span>${m.name}</span><strong>${fmt(m.value)}</strong></div>
+          <div class="bar-head"><span>${esc(m.name)}</span><strong>${fmt(m.value)}</strong></div>
           <div class="bar-track"><div class="bar-fill" style="width:${(m.value / maxM) * 100}%;background:${m.color}"></div></div>
         </div>`).join("")}
     </section>
@@ -881,28 +880,9 @@ function dashboard() {
 
 // ─── Orders screen ────────────────────────────────────────────────────────────
 function orders() {
-  const cats = allCategories();
-  return `
-    <h1 class="screen-title">Itemized orders</h1>
-    <section class="card">
-      ${state.transactions.map(tx => `
-        <div>
-          ${transactionRow(tx, true)}
-          <div id="edit-${tx.id}" style="display:none;padding:8px 0 4px;border-top:.5px solid rgba(255,255,255,.06)">
-            <label style="font-size:10px;color:rgba(240,242,245,.45)">Category</label>
-            <select data-edit-cat="${tx.id}" style="width:100%;background:rgba(255,255,255,.06);border:.5px solid rgba(255,255,255,.15);border-radius:6px;color:#f0f2f5;padding:5px;font-size:11px;margin-top:4px">
-              ${cats.map(c => `<option value="${c.id}" ${tx.category === c.id ? "selected" : ""}>${c.emoji} ${c.name}</option>`).join("")}
-            </select>
-            <label style="font-size:10px;color:rgba(240,242,245,.45);margin-top:8px;display:block">Amount (₹)</label>
-            <input type="number" data-edit-amount="${tx.id}" value="${tx.amount}"
-              style="width:100%;background:rgba(255,255,255,.06);border:.5px solid rgba(255,255,255,.15);border-radius:6px;color:#f0f2f5;padding:5px;font-size:11px;margin-top:4px;box-sizing:border-box" />
-            <button data-save-edit="${tx.id}" style="margin-top:6px;width:100%;background:rgba(0,201,167,.12);border:.5px solid rgba(0,201,167,.3);color:#00C9A7;border-radius:6px;padding:5px;font-size:11px;font-weight:700;cursor:pointer">Save</button>
-          </div>
-        </div>`).join("")}
-    </section>
-    <button id="addCategoryBtn" style="width:100%;margin-top:8px;padding:10px;background:rgba(255,255,255,.04);border:.5px solid rgba(255,255,255,.1);border-radius:10px;color:rgba(240,242,245,.6);font-size:11px;cursor:pointer">
-      ＋ Create custom category
-    </button>`;
+ return '<h1 class="screen-title">Expenses</h1><div class="actions"><button class="primary" id="manualOrder">+ Add expense</button><input id="orderSearch" placeholder="Search merchant or item" aria-label="Search expenses"></div><section class="card">'+
+ [...state.transactions].sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(tx=>'<div class="order-entry" data-search="'+esc([tx.merchant,...(tx.items||[]).map(i=>i.name)].join(" ").toLowerCase())+'">'+transactionRow(tx,true)+'<div id="edit-'+esc(tx.id)+'" hidden>'+expenseEditor(tx,"edit")+'</div></div>').join("")+
+ (!state.transactions.length?'<p>No expenses yet. Add one or import a receipt.</p>':'')+'</section><button class="secondary" id="addCategoryBtn">+ Create custom category</button>';
 }
 
 // ─── Import screen ────────────────────────────────────────────────────────────
@@ -912,49 +892,60 @@ function importScreen() {
     <section class="card">
       <label class="eyebrow" for="receiptText">Paste order text from Amazon, Swiggy, Blinkit…</label>
       <textarea id="receiptText" aria-label="Order text"
-        placeholder="Paste order text from Amazon, Swiggy, Blinkit, Zomato…">${state.receiptText}</textarea>
+        placeholder="Paste order text from Amazon, Swiggy, Blinkit, Zomato…">${esc(state.receiptText)}</textarea>
       <div class="actions">
         <button class="primary" id="parseText">Parse text</button>
         <label class="secondary file-button" aria-label="Upload PDF or screenshot">
-          📄<input id="imageInput" type="file" accept="image/*,application/pdf" />
+          Choose file<input id="imageInput" type="file" accept="image/*,application/pdf" />
         </label>
         <button class="secondary" id="loadSample" aria-label="Load sample">Demo</button>
         <button class="secondary" id="resetText" aria-label="Clear">✕</button>
       </div>
     </section>
     <div id="parsedSlot">${state.parsed ? parsedCard(state.parsed) : ""}</div>
-    <p class="eyebrow" id="importStatus">Paste order text or upload a PDF — it will be read automatically.</p>`;
+    <p class="eyebrow" id="importStatus">Paste receipt text, upload a PDF/photo, or add an expense manually. OCR runs on this device; the first use needs an internet connection.</p>`;
 }
 
 // ─── Parsed card ──────────────────────────────────────────────────────────────
-function parsedCard(parsed) {
-  const uncertain = parsed.items.filter(i => i.confidence === "low");
-  const reviewBtn = uncertain.length
-      ? `<button class="secondary" id="reviewCategories" style="width:100%;margin-top:6px">Review ${uncertain.length} uncertain categor${uncertain.length > 1 ? "ies" : "y"} ↗</button>`
-      : "";
-  return `
-    <section class="card">
-      <div class="parsed-head">
-        <div><strong>${parsed.merchant}</strong><span>${parsed.items.length} items found</span></div>
-        <div class="parsed-total">${fmt(parsed.amount)}</div>
-      </div>
-      <div style="max-height:240px;overflow-y:auto;margin:-4px 0">
-        ${parsed.items.map(item => {
-    const meta = categoryMeta(item.category);
-    return `
-            <div class="item-row">
-              <span style="display:flex;align-items:center;gap:6px">
-                <span style="font-size:13px">${meta.emoji}</span>
-                ${item.confidence === "low" ? '<span style="background:rgba(249,115,22,.18);color:#f97316;font-size:9px;font-weight:700;width:14px;height:14px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center">?</span>' : ""}
-                ${item.name}
-              </span>
-              <strong>${fmt(item.price)}</strong>
-            </div>`;
-  }).join("")}
-      </div>
-      ${reviewBtn}
-      <button class="secondary saved" id="saveOrder">Save order</button>
-    </section>`;
+function parsedCard(parsed) {return '<section class="card"><h2>Review expense</h2>'+expenseEditor(parsed,"import")+'</section>';}
+function categoryOptions(selected){return allCategories().map(c=>'<option value="'+esc(c.id)+'" '+(c.id===selected?'selected':'')+'>'+esc(c.emoji+" "+c.name)+'</option>').join("");}
+
+function itemEditor(item={name:"",quantity:1,price:"",category:"Other"}){
+ return '<div class="expense-item"><label>Product<input data-item-name value="'+esc(item.name)+'" placeholder="e.g. Persimmon 500 g"></label><label>Pack count<input data-item-qty type="number" min="0.001" step="any" value="'+esc(item.quantity??1)+'"></label><label>Line total ₹<input data-item-price type="number" min="0.01" step="0.01" value="'+esc(item.price)+'"></label><label>Category<select data-item-cat>'+categoryOptions(item.category)+'</select></label><button type="button" class="secondary" data-remove-item>Remove</button></div>';
+}
+
+function expenseEditor(tx,mode){
+ return '<form class="expense-editor" data-expense-mode="'+mode+'" data-expense-id="'+esc(tx.id)+'"><div class="expense-fields"><label>Merchant<input required data-merchant value="'+esc(/^unknown$/i.test(tx.merchant||"")?"":tx.merchant)+'" placeholder="Confirm merchant"></label><label>Purchase date<input required type="date" data-date value="'+esc(/^\d{4}-\d{2}-\d{2}$/.test(tx.date||"")?tx.date:"")+'"></label><label>Amount paid ₹<input required data-amount type="number" min="0.01" step="0.01" value="'+esc(tx.amount||"")+'"></label><label>Category<select data-category>'+categoryOptions(tx.category)+'</select></label></div><p class="eyebrow">Enter pack size in product name (e.g. 500 g); quantity is pack count; price is the entire line total.</p><div data-items>'+ (tx.items||[]).map(itemEditor).join("")+'</div><button type="button" data-add-item class="secondary">+ Add item</button><p data-reconcile role="status" class="eyebrow"></p><button type="submit" class="primary">Save expense</button></form>';
+}
+
+function readExpenseForm(form,original){
+ const val=(q)=>form.querySelector(q).value;
+ return {...original,merchant:val("[data-merchant]").trim(),date:val("[data-date]"),amount:Number(val("[data-amount]")),category:val("[data-category]"),items:[...form.querySelectorAll(".expense-item")].map(row=>({name:row.querySelector("[data-item-name]").value.trim(),quantity:Number(row.querySelector("[data-item-qty]").value),price:Number(row.querySelector("[data-item-price]").value),category:row.querySelector("[data-item-cat]").value,confidence:"high"})),createdAt:original.createdAt||new Date().toISOString()};
+}
+
+function commitExpense(form){
+ const editing=form.dataset.expenseMode==="edit";
+ const original=editing?state.transactions.find(t=>t.id===form.dataset.expenseId):state.parsed;
+ if(!original)return;
+ const tx=readExpenseForm(form,original),error=validateExpense(tx);
+ if(error){alert(error);return;}
+ const sum=tx.items.reduce((n,i)=>n+Math.round(i.price*100),0),paid=Math.round(tx.amount*100);
+ if(sum>0&&sum!==paid&&!confirm("Item totals differ from amount paid by "+fmt(Math.abs(sum-paid)/100)+". This may be fees or discounts. Save anyway?"))return;
+ const dupe=!editing&&findDuplicate(tx);
+ if(dupe&&!confirm("Possible duplicate: "+dupe.merchant+" "+fmt(dupe.amount)+". Keep both?"))return;
+ const next=editing?state.transactions.map(t=>t.id===tx.id?tx:t):[tx,...state.transactions];
+ // Persist first, so a failed write cannot discard the draft or existing records.
+ try{localStorage.setItem("moneylens.transactions",JSON.stringify(next));}catch(e){alert("Could not save: device storage is unavailable or full. Your draft remains open.");return;}
+ state.transactions=next;state.parsed=null;state.receiptText="";state.tab="orders";render();
+}
+
+function bindExpenseEditors(){
+ document.querySelectorAll(".expense-editor").forEach(form=>{
+   const reconcile=()=>{const tx=readExpenseForm(form,{}),sum=tx.items.reduce((n,i)=>n+Math.round(i.price*100),0),delta=Math.round(tx.amount*100)-sum;form.querySelector("[data-reconcile]").textContent=tx.items.length?"Items "+fmt(sum/100)+" · Difference "+fmt(delta/100):"No item details: expense counts toward spending, not product history.";};
+   form.addEventListener("input",reconcile);
+   form.addEventListener("click",e=>{if(e.target.closest("[data-add-item]")){form.querySelector("[data-items]").insertAdjacentHTML("beforeend",itemEditor());reconcile();}if(e.target.closest("[data-remove-item]")){e.target.closest(".expense-item").remove();reconcile();}});
+   form.addEventListener("submit",e=>{e.preventDefault();commitExpense(form);});reconcile();
+ });
 }
 
 // ─── Insights screen ──────────────────────────────────────────────────────────
@@ -968,31 +959,25 @@ function insights() {
   const topCat      = categories[0];
   const topMerchant = merchants[0];
 
-  const alertHtml = priceAlerts.length > 0
-      ? priceAlerts.map(a => `
-        <section class="card insight-card">
-          <div class="insight-top"><span>↗ Price increased · ${a.merchant}</span><strong>+${a.pct}%</strong></div>
-          <h3>${a.itemName}</h3>
-          <p>${fmt(a.prevPrice)} → ${fmt(a.latestPrice)}</p>
-        </section>`).join("")
-      : `<section class="card insight-card">
-        <h3>No price changes yet</h3>
-        <p>Import the same item from the same merchant across two orders to see price alerts here.</p>
-      </section>`;
+  const alertHtml = priceAlerts.length ? priceAlerts.map(a=>{
+    const change=a.pct===0?"Unchanged":a.pct>0?"Increased":"Decreased";
+    const unit=a.unit==="unspecified"?"recorded pack (size unconfirmed)":a.unit;
+    return '<section class="card insight-card"><div class="insight-top"><span>'+change+'</span><strong>'+(a.pct>0?"+":"")+a.pct+'%</strong></div><h3>'+esc(a.itemName)+'</h3><p>'+fmt(a.prevPrice)+' → '+fmt(a.latestPrice)+' / '+esc(unit)+'</p>'+a.events.map(e=>'<div class="item-row"><span>'+esc(e.date+' · '+e.merchant)+'</span><strong>'+fmt(e.price)+'</strong></div>').join("")+'</section>';
+  }).join("") : '<section class="card insight-card"><h3>No comparable purchases yet</h3><p>Add two dated purchases of the same product and compatible size to see its history, across retailers.</p></section>';
 
   return `
     <h1 class="screen-title">Insights</h1>
     ${alertHtml}
     ${topCat ? `
     <section class="card insight-card">
-      <div class="insight-top"><span>${topCat.emoji} Top category</span><strong>${Math.round((topCat.value / total) * 100)}% of spend</strong></div>
-      <h3>${topCat.name}</h3>
+      <div class="insight-top"><span>${esc(topCat.emoji)} Top category</span><strong>${Math.round(total>0 ? (topCat.value / total) * 100 : 0)}% of spend</strong></div>
+      <h3>${esc(topCat.name)}</h3>
       <p>${fmt(topCat.value)} across all orders</p>
     </section>` : ""}
     ${topMerchant ? `
     <section class="card insight-card">
-      <div class="insight-top"><span>Most visited merchant</span><strong>${state.transactions.filter(tx => tx.merchant === topMerchant.name).length} orders</strong></div>
-      <h3>${topMerchant.name}</h3>
+      <div class="insight-top"><span>Highest spending merchant</span><strong>${state.transactions.filter(tx => tx.merchant === topMerchant.name).length} orders</strong></div>
+      <h3>${esc(topMerchant.name)}</h3>
       <p>${fmt(topMerchant.value)} total spend</p>
     </section>` : ""}
     <section class="card insight-card">
@@ -1005,7 +990,7 @@ function insights() {
       ${[
     ["📋","Copy and paste","Works now — grab order confirmation text from any app and paste it into the Import tab."],
     ["📤","Share extension","Native iOS share sheet integration is the next step. For now, Safari share → Copy works."],
-    ["📄","PDF upload","Upload a Blinkit, Zomato, or Amazon invoice PDF — text is extracted automatically."]
+    ["📄","PDF or photo","Import a receipt, review extracted fields, and correct uncertain items before saving."]
   ].map(([icon, title, text]) => `
         <div class="source-row"><div class="source-icon">${icon}</div><div><strong>${title}</strong><p>${text}</p></div></div>`).join("")}
     </section>`;
@@ -1015,7 +1000,7 @@ function insights() {
 function render() {
   document.querySelector("#app").innerHTML = `
     <div class="app-shell"><div class="phone">
-      <header class="status" aria-hidden="true"><span>9:41</span><span>◡ ▱</span></header>
+      <header class="status"><span>MoneyLens</span></header>
       <main class="main">
         <section class="screen ${state.tab === "dashboard" ? "active" : ""}" id="dashboard">${dashboard()}</section>
         <section class="screen ${state.tab === "orders"    ? "active" : ""}" id="orders">${orders()}</section>
@@ -1059,11 +1044,11 @@ function showCategoryReviewModal(parsed) {
       <p style="font-size:11px;color:rgba(240,242,245,.5);margin:0 0 14px">These items weren't recognised. Pick a category — your choice is saved for next time.</p>
       ${uncertain.map((item, idx) => `
         <div style="margin-bottom:14px">
-          <div style="font-size:12px;font-weight:600;margin-bottom:6px;color:#f0f2f5">${item.name}</div>
+          <div style="font-size:12px;font-weight:600;margin-bottom:6px;color:#f0f2f5">${esc(item.name)}</div>
           <div style="display:flex;flex-wrap:wrap;gap:5px">
-            ${cats.map(c => `<button data-item="${idx}" data-cat="${c.id}"
+            ${cats.map(c => `<button data-item="${idx}" data-cat="${esc(c.id)}"
               style="font-size:10px;font-weight:600;padding:4px 8px;border-radius:6px;border:.5px solid rgba(255,255,255,.15);background:${item.category === c.id ? "#00C9A7" : "rgba(255,255,255,.07)"};color:${item.category === c.id ? "#080b14" : "#f0f2f5"};cursor:pointer">
-              ${c.emoji} ${c.name}</button>`).join("")}
+              ${esc(c.emoji)} ${esc(c.name)}</button>`).join("")}
           </div>
         </div>`).join("")}
       <button id="doneReview" style="width:100%;background:#00C9A7;color:#080b14;border:0;border-radius:8px;padding:10px;font-weight:700;font-size:13px;margin-top:8px">Done</button>
@@ -1113,27 +1098,12 @@ function bindEvents() {
 
   // Textarea sync
   const ta = document.querySelector("#receiptText");
-  if (ta) ta.addEventListener("input", e => { state.receiptText = e.target.value; state.parsed = null; });
+  if (ta) ta.addEventListener("input", e => { state.receiptText = e.target.value; state.parsed = null; document.getElementById("parsedSlot").replaceChildren(); });
 
-  // Parse text button
   document.querySelector("#parseText")?.addEventListener("click", () => {
-    state.receiptText = document.querySelector("#receiptText").value;
-    const result = parseReceipt(state.receiptText);
-    if (result) {
-      const seen = new Set();
-      result.items = result.items.filter(i => {
-        const k = i.name.toLowerCase().trim();
-        if (seen.has(k)) return false;
-        seen.add(k);
-        return true;
-      });
-    }
-    state.parsed = result;
-    render();
-    const statusEl = document.querySelector("#importStatus");
-    if (statusEl) statusEl.textContent = state.parsed
-        ? "Review the parsed order below, then tap Save."
-        : "Could not find a usable total. Try a clearer receipt.";
+    state.receiptText=document.querySelector("#receiptText").value;
+    state.parsed=parseReceipt(state.receiptText);render();
+    document.querySelector("#importStatus").textContent=state.parsed?"Review all extracted fields, including date, before saving.":"No receipt text. Add an expense manually in Orders.";
   });
 
   // Reset
@@ -1146,74 +1116,39 @@ function bindEvents() {
     state.receiptText = SAMPLE_TEXT; state.parsed = null; render();
   });
 
-  document.querySelector("#reviewCategories")?.addEventListener("click", () => {
-    if (state.parsed) showCategoryReviewModal(state.parsed);
+  document.querySelector("#imageInput")?.addEventListener("change",async e=>{
+    const file=e.target.files?.[0];if(!file)return;
+    const input=e.target;input.disabled=true;
+    state.parsed=null;
+    const report=message=>{const el=document.querySelector("#importStatus");if(el)el.textContent=message;};
+    try{
+      report("Reading receipt...");
+      const isPDF=file.type==="application/pdf"||/\.pdf$/i.test(file.name);
+      const result=isPDF?await extractPDFText(file,report):await extractImageText(file,report);
+      if(!result.trim())throw Error("No readable text found");
+      state.receiptText=result;state.parsed=parseReceipt(result);render();report("Check every extracted field before saving.");
+    }catch(err){report("Unable to read file. Try a clear JPEG/PNG, a text PDF, or paste text. "+err.message);}
+    finally{input.disabled=false;}
   });
 
-  document.querySelector("#saveOrder")?.addEventListener("click", () => {
-    if (!state.parsed) return;
-    const dupe = findDuplicate(state.parsed);
-    if (dupe && !confirm(`Looks like a duplicate — ${state.parsed.merchant} ${fmt(state.parsed.amount)} already saved. Save anyway?`)) return;
-    state.transactions.unshift(state.parsed);
-    saveTransactions();
-    state.parsed = null;
-    state.tab = "dashboard";
-    render();
+  document.querySelector("#manualOrder")?.addEventListener("click",()=>{
+    state.parsed={id:uid(),merchant:"",date:localDate(),amount:0,category:"Other",items:[],source:"manual"};
+    state.receiptText="";state.tab="import";render();
   });
-
-  // ── PDF / image handler — reads PDFs automatically via PDF.js ──
-  document.querySelector("#imageInput")?.addEventListener("change", async e => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const statusEl = document.querySelector("#importStatus");
-
-    if (file.type === "application/pdf") {
-      if (statusEl) statusEl.textContent = "📄 Reading PDF…";
-      try {
-        const text = await extractPDFText(file);
-        if (!text.trim()) {
-          if (statusEl) statusEl.textContent = "PDF appears to be scanned/image-only. Try copying text manually.";
-          return;
-        }
-        state.receiptText = text;
-        render(); // show extracted text in textarea
-
-        // Auto-parse
-        const result = parseReceipt(text);
-        if (result) {
-          const seen = new Set();
-          result.items = result.items.filter(i => {
-            const k = i.name.toLowerCase().trim();
-            if (seen.has(k)) return false;
-            seen.add(k);
-            return true;
-          });
-        }
-        state.parsed = result;
-        render();
-
-        const s2 = document.querySelector("#importStatus");
-        if (s2) s2.textContent = result
-            ? `✅ PDF parsed — ${result.items.length} items from ${result.merchant}. Review and save.`
-            : "PDF text extracted but no order total found. Check the text above and adjust if needed.";
-      } catch (err) {
-        console.error(err);
-        if (statusEl) statusEl.textContent = "PDF reading failed (network/CDN blocked). Try again on a stable connection or paste text manually.";
-      }
-      return;
-    }
-
-    // Image — can't do OCR in browser without a backend, guide the user
-    if (statusEl) statusEl.textContent = "Screenshot selected. On iPhone, use Live Text to copy the order text, then paste it above.";
+  document.querySelector("#orderSearch")?.addEventListener("input",e=>{
+    const q=e.target.value.trim().toLowerCase();
+    document.querySelectorAll(".order-entry").forEach(el=>{el.hidden=!el.dataset.search.includes(q);});
   });
+  bindExpenseEditors();
+
 
   // Orders: delete
   document.querySelectorAll("[data-delete]").forEach(btn => {
     btn.addEventListener("click", e => {
       e.stopPropagation();
       if (confirm("Remove this order?")) {
-        state.transactions = state.transactions.filter(tx => tx.id !== btn.dataset.delete);
-        saveTransactions(); render();
+        const next=state.transactions.filter(tx => tx.id !== btn.dataset.delete);
+        try{localStorage.setItem("moneylens.transactions",JSON.stringify(next));state.transactions=next;render();}catch(e){alert("Delete failed: storage unavailable.");}
       }
     });
   });
@@ -1222,26 +1157,12 @@ function bindEvents() {
   document.querySelectorAll(".tx-row").forEach(row => {
     row.addEventListener("click", () => {
       const id    = row.dataset.id;
-      const panel = document.querySelector(`#edit-${id}`);
-      if (panel) panel.style.display = panel.style.display === "none" ? "block" : "none";
+      const panel = document.getElementById(`edit-${id}`);
+      if (panel) panel.hidden = !panel.hidden;
     });
   });
 
-  // Orders: save edit
-  document.querySelectorAll("[data-save-edit]").forEach(btn => {
-    btn.addEventListener("click", e => {
-      e.stopPropagation();
-      const id     = btn.dataset.saveEdit;
-      const newCat = document.querySelector(`[data-edit-cat="${id}"]`)?.value;
-      const newAmt = parseFloat(document.querySelector(`[data-edit-amount="${id}"]`)?.value);
-      const tx     = state.transactions.find(t => t.id === id);
-      if (tx) {
-        if (newCat) tx.category = newCat;
-        if (!isNaN(newAmt) && newAmt > 0) tx.amount = newAmt;
-        saveTransactions(); render();
-      }
-    });
-  });
+
 
   // Add custom category buttons (orders screen + any other)
   document.getElementById("addCategoryBtn")?.addEventListener("click", () => {
@@ -1253,7 +1174,7 @@ function bindEvents() {
 }
 
 // ─── Service worker ───────────────────────────────────────────────────────────
-if ("serviceWorker" in navigator) {
+if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("service-worker.js").catch(() => {});
   });
