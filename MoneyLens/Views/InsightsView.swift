@@ -29,6 +29,8 @@ struct InsightsView: View {
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(MoneyLensTheme.text)
 
+                    ProductHistoryCard(histories: store.analyzer.productHistories(for: store.transactions))
+
                     if !store.unusualSpendAlerts.isEmpty {
                         ForEach(store.unusualSpendAlerts) { alert in
                             UnusualSpendAlertCard(alert: alert)
@@ -88,23 +90,7 @@ struct InsightsView: View {
 
                     SecuritySettingsCard(lockManager: lockManager)
 
-                    ForEach(store.priceInsights) { insight in
-                        PriceInsightCard(insight: insight)
-                    }
-
-                    InsightCard(
-                        symbol: "lightbulb.fill",
-                        tint: MoneyLensTheme.teal,
-                        title: "Blinkit basket trending up",
-                        message: "Milk, eggs, and yogurt appear every month. Set a basket budget to catch price drift early."
-                    )
-
-                    InsightCard(
-                        symbol: "creditcard.fill",
-                        tint: MoneyLensTheme.violet,
-                        title: "CRED bill needs source matching",
-                        message: "The card payment may overlap with purchases. Link statements later to avoid double counting."
-                    )
+                    // Product purchase history above replaces generic hardcoded price alerts.
 
                     SourcePlanCard()
                 }
@@ -978,4 +964,51 @@ private struct SourcePlanRow: Identifiable {
     var symbol: String
     var title: String
     var message: String
+}
+
+
+private struct ProductHistoryCard: View {
+    var histories: [ProductHistory]
+    @State private var search = ""
+    private var visible: [ProductHistory] {
+        search.isEmpty ? histories : histories.filter { $0.name.localizedCaseInsensitiveContains(search) }
+    }
+
+    var body: some View {
+        MoneyLensCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Product purchase history").font(.headline)
+                TextField("Search products", text: $search).textFieldStyle(.roundedBorder)
+                if visible.isEmpty {
+                    Text("No comparable repeated purchases yet. Add the same product to two expenses, with matching or convertible pack sizes.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(visible) { history in
+                    DisclosureGroup {
+                        ForEach(history.purchases.reversed()) { purchase in
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(purchase.merchant)
+                                    Text(AppFormatters.shortDate.string(from: purchase.date)).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(AppFormatters.currency(purchase.price))
+                            }.padding(.vertical, 3)
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(history.name).fontWeight(.semibold)
+                            Text("\(history.purchases.count) purchases · \(history.unit)").font(.caption).foregroundStyle(.secondary)
+                            if let last = history.purchases.last,
+                               let previous = history.purchases.reversed().first(where: { $0.transactionID != last.transactionID }) {
+                                let change = (last.price - previous.price) / previous.price * 100
+                                Text("\(AppFormatters.currency(previous.price)) → \(AppFormatters.currency(last.price)) · \(AppFormatters.percent(change))")
+                                    .font(.caption).foregroundStyle(change > 0 ? Color.red : change < 0 ? Color.green : Color.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

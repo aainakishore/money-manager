@@ -1,13 +1,15 @@
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ImportView: View {
     @EnvironmentObject private var store: SpendingStore
     @EnvironmentObject private var appState: AppState
-    @State private var receiptText = ImportSamples.blinkitText
+    @State private var receiptText = ""
+    @State private var showPDFPicker = false
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var parsedTransaction: SpendTransaction?
-    @State private var statusMessage = "Paste order text or choose a screenshot."
+    @State private var statusMessage = "Paste receipt text, choose a photo/PDF, or add an expense manually."
     @State private var isReadingImage = false
     @State private var showDuplicateAlert = false
     @State private var dedupeMatch: DedupeMatch?
@@ -33,16 +35,15 @@ struct ImportView: View {
                     inputCard
 
                     if let parsedTransaction {
-                        ParsedTransactionCard(
+                        ExpenseEditor(
                             transaction: parsedTransaction,
-                            onReviewCategories: {
-                                uncertainItems = parsedTransaction.items.filter {
-                                    $0.categoryConfidence == .low
-                                }
-                                showCategoryReview = true
-                            },
-                            onSave: { attemptSave(parsedTransaction) }
+                            requireDateConfirmation: true,
+                            onSave: { updated in
+                                self.parsedTransaction = updated
+                                attemptSave(updated)
+                            }
                         )
+                        .id(parsedTransaction.id)
 
                         ReceiptDiffCard(
                             rawText: receiptText,
@@ -84,6 +85,12 @@ struct ImportView: View {
                     }
                 }
             }
+            .fileImporter(isPresented: $showPDFPicker, allowedContentTypes: [.pdf]) { result in
+                switch result {
+                case .success(let url): Task { await readPDF(url) }
+                case .failure(let error): statusMessage = error.localizedDescription
+                }
+            }
             .sheet(isPresented: $showCategoryReview) {
                 if let tx = parsedTransaction {
                     CategoryReviewSheet(items: $uncertainItems) { confirmed in
@@ -117,6 +124,21 @@ struct ImportView: View {
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 10))
 
+                HStack(spacing: 8) {
+                    Button {
+                        importedViaURL = false
+                        parsedTransaction = SpendTransaction(date: Date(), merchant: "", sourceApp: "Manual", amount: 0, category: .other, source: .manual, items: [])
+                        statusMessage = "Enter your expense details."
+                    } label: {
+                        Label("Manual expense", systemImage: "plus")
+                    }
+                    .buttonStyle(SecondaryMoneyLensButtonStyle())
+                    Button { showPDFPicker = true } label: {
+                        Label("PDF", systemImage: "doc")
+                    }
+                    .buttonStyle(SecondaryMoneyLensButtonStyle())
+                    .disabled(isReadingImage)
+                }
                 HStack(spacing: 8) {
                     Button {
                         importedViaURL = false
@@ -177,11 +199,9 @@ struct ImportView: View {
     private func parseCurrentText(source: TransactionSource) {
         parsedTransaction = parser.parse(text: receiptText, source: source, importedAt: Date())
         if let tx = parsedTransaction {
-            statusMessage = "Review the parsed order, then save it."
+            statusMessage = parser.detectedPurchaseDate(in: receiptText) == nil ? "Purchase date not found. Confirm the date before saving." : "Review merchant, date, amounts and all items before saving."
             uncertainItems = tx.items.filter { $0.categoryConfidence == .low }
-            if !uncertainItems.isEmpty {
-                showCategoryReview = true
-            }
+
         } else {
             statusMessage = "Could not find a usable total or item prices. Try a clearer receipt/order summary."
         }
@@ -210,7 +230,7 @@ struct ImportView: View {
     private func categoryForSMSMerchant(_ merchant: String) -> SpendCategory {
         let lower = merchant.lowercased()
         if ["swiggy", "zomato"].contains(where: { lower.contains($0) }) { return .foodDelivery }
-        if ["blinkit", "zepto", "bigbasket", "jiomart"].contains(where: { lower.contains($0) }) { return .groceries }
+        if ["blinkit", "zepto", "bigbasket", "jiomart", "dmart", "instamart", "milkbasket"].contains(where: { lower.contains($0) }) { return .groceries }
         if ["uber", "ola", "rapido"].contains(where: { lower.contains($0) }) { return .transport }
         if ["netflix", "spotify", "prime", "hotstar"].contains(where: { lower.contains($0) }) { return .subscriptions }
         if ["amazon", "myntra", "nykaa"].contains(where: { lower.contains($0) }) { return .shopping }
@@ -227,7 +247,10 @@ struct ImportView: View {
     }
 
     private func commitSave(_ transaction: SpendTransaction) {
-        store.add(transaction)
+        guard store.saveReviewedExpense(transaction) else {
+            statusMessage = "Could not save. Existing records were preserved; check available device storage."
+            return
+        }
         parsedTransaction = nil
         statusMessage = "Imported \(transaction.merchant) order."
     }
@@ -254,8 +277,25 @@ struct ImportView: View {
     }
 
     @MainActor
+    private func readPDF(_ url: URL) async {
+        isReadingImage = true
+        parsedTransaction = nil
+        statusMessage = "Reading PDF pages..."
+        defer { isReadingImage = false }
+        do {
+            receiptText = try await ReceiptTextRecognizer.recognizePDF(at: url)
+            importedViaURL = false
+            parseCurrentText(source: .shareSheet)
+        } catch {
+            statusMessage = "PDF reading failed: \(error.localizedDescription)"
+        }
+    }
+
+    @MainActor
     private func readPhoto(_ item: PhotosPickerItem) async {
         isReadingImage = true
+        parsedTransaction = nil
+        statusMessage = "Reading photo..."
         defer { isReadingImage = false }
         do {
             guard let data = try await item.loadTransferable(type: Data.self),

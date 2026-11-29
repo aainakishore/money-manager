@@ -5,7 +5,7 @@ enum AppFormatters {
         let formatter = NumberFormatter()
         formatter.numberStyle = .currency
         formatter.currencyCode = "INR"
-        formatter.maximumFractionDigits = 0
+        formatter.maximumFractionDigits = 2
         formatter.locale = Locale(identifier: "en_IN")
         return formatter
     }()
