@@ -25,6 +25,8 @@ struct MoneyLensApp: App {
                     .environmentObject(lockManager)
                     .preferredColorScheme(.dark)
                     .tint(MoneyLensTheme.teal)
+                    .disabled(lockManager.isLocked)
+                    .accessibilityHidden(lockManager.isLocked)
                     .onOpenURL { url in
                         handleIncomingURL(url)
                     }
@@ -50,6 +52,27 @@ struct MoneyLensApp: App {
                 }
             }
         }
+        #if targetEnvironment(macCatalyst)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New expense") { appState.requestImport(.manual) }
+                    .keyboardShortcut("n", modifiers: .command)
+                    .disabled(lockManager.isLocked)
+                Button("Open receipt…") { appState.requestImport(.chooseFile) }
+                    .keyboardShortcut("o", modifiers: .command)
+                    .disabled(lockManager.isLocked)
+            }
+            CommandMenu("MoneyLens") {
+                Button("Dashboard") { appState.activeTab = 0 }.keyboardShortcut("1", modifiers: .command).disabled(lockManager.isLocked)
+                Button("Expenses") { appState.activeTab = 1 }.keyboardShortcut("2", modifiers: .command).disabled(lockManager.isLocked)
+                Button("Import") { appState.activeTab = 2 }.keyboardShortcut("3", modifiers: .command).disabled(lockManager.isLocked)
+                Button("Insights") { appState.activeTab = 3 }.keyboardShortcut("4", modifiers: .command).disabled(lockManager.isLocked)
+                Button("Sync & backups") { appState.activeTab = 7 }.keyboardShortcut("5", modifiers: .command).disabled(lockManager.isLocked)
+                Divider()
+                Button("Lock MoneyLens") { lockManager.activatePanicLock() }.keyboardShortcut("l", modifiers: [.command, .shift])
+            }
+        }
+        #endif
     }
 
     private func handleIncomingURL(_ url: URL) {

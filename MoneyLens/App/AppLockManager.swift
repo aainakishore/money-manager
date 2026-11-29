@@ -48,7 +48,8 @@ final class AppLockManager: ObservableObject {
     }
 
     func unlock() async {
-        guard isEnabled, !isAuthenticating else {
+        guard !isAuthenticating else { return }
+        guard isEnabled || panicLockActive else {
             isLocked = false
             return
         }
@@ -62,14 +63,15 @@ final class AppLockManager: ObservableObject {
         var error: NSError?
         let policy: LAPolicy = .deviceOwnerAuthentication
         guard context.canEvaluatePolicy(policy, error: &error) else {
-            isLocked = false
+            // Authentication unavailable must not bypass an explicitly enabled lock.
+            isLocked = true
             return
         }
 
         do {
             let ok = try await context.evaluatePolicy(
                 policy,
-                localizedReason: "Unlock MoneyLens with Face ID"
+                localizedReason: "Unlock MoneyLens financial records"
             )
             isLocked = !ok
         } catch {

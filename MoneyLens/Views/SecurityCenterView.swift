@@ -10,7 +10,7 @@ struct SecurityCenterView: View {
                 MoneyLensCard {
                     VStack(alignment: .leading, spacing: 6) {
                         MoneyLensSectionLabel(title: "Lock controls")
-                        Toggle("Require Face ID / passcode", isOn: Binding(
+                        Toggle("Require device authentication", isOn: Binding(
                             get: { lockManager.isEnabled },
                             set: { newValue in
                                 lockManager.isEnabled = newValue

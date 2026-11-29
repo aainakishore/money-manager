@@ -1,57 +1,81 @@
 import SwiftUI
+import Charts
 
 struct DashboardView: View {
     @EnvironmentObject private var store: SpendingStore
+    @State private var month = Date()
+    private var monthRows: [SpendTransaction] {
+        store.transactions.filter { store.analyzer.calendar.isDate($0.date, equalTo: month, toGranularity: .month) }
+    }
+    private var total: Decimal { store.analyzer.monthlyTotal(for: store.transactions, containing: month) }
+    private var categories: [CategorySpend] { store.analyzer.categoryBreakdown(for: store.transactions, containing: month) }
+    private var merchants: [MerchantSpend] { store.analyzer.merchantBreakdown(for: store.transactions, containing: month) }
 
     var body: some View {
         NavigationStack {
             MoneyLensScreen {
-                VStack(alignment: .leading, spacing: 10) {
-                    MonthHeader(total: store.monthlyTotal)
-                    CategoryDonutCard(categories: Array(store.categoryBreakdown.prefix(4)), total: store.monthlyTotal)
-                    MerchantBars(merchants: Array(store.merchantBreakdown.prefix(4)))
-                    RecentOrders(transactions: Array(store.transactions.prefix(3)))
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack {
+                        Button { shiftMonth(-1) } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Previous month")
+                        Text(month.formatted(.dateTime.month(.wide).year())).font(.title3.weight(.semibold))
+                        Button { shiftMonth(1) } label: { Image(systemName: "chevron.right") }.accessibilityLabel("Next month")
+                        Spacer()
+                        Button("This month") { month = Date() }
+                    }
+                    MonthHeader(total: total, rows: monthRows)
+                    #if targetEnvironment(macCatalyst)
+                    HStack(alignment: .top, spacing: 18) {
+                        MoneyLensCard {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text("Spending by category").font(.headline)
+                                if categories.isEmpty { Text("No expenses this month.").foregroundStyle(.secondary) }
+                                else {
+                                    Chart(Array(categories.prefix(10))) { row in
+                                        BarMark(x: .value("Amount (INR)", row.amount.doubleValue), y: .value("Category", row.category.title))
+                                            .foregroundStyle(MoneyLensTheme.teal)
+                                    }.frame(height: CGFloat(max(160, min(10, categories.count) * 28)))
+                                    Text("Top 10 categories").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxWidth: .infinity)
+                        MerchantBars(merchants: Array(merchants.prefix(10))).frame(maxWidth: .infinity)
+                    }
+                    RecentOrders(transactions: Array(monthRows.prefix(12)))
+                    #else
+                    CategoryDonutCard(categories: Array(categories.prefix(4)), total: total)
+                    MerchantBars(merchants: Array(merchants.prefix(4)))
+                    RecentOrders(transactions: Array(monthRows.prefix(3)))
+                    #endif
                 }
             }
             .navigationTitle("MoneyLens")
         }
     }
+
+    private func shiftMonth(_ offset: Int) {
+        if let next = store.analyzer.calendar.date(byAdding: .month, value: offset, to: month) { month = next }
+    }
 }
 
 private struct MonthHeader: View {
     var total: Decimal
+    var rows: [SpendTransaction]
+
+    private var itemizedCount: Int { rows.filter { !$0.items.isEmpty }.count }
+    private var itemizedPercent: Int { rows.isEmpty ? 0 : Int((Double(itemizedCount) / Double(rows.count) * 100).rounded()) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("June 2026 spending")
-                .font(.system(size: 11))
-                .foregroundStyle(MoneyLensTheme.mutedText)
-
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(AppFormatters.currency(total))
-                    .font(.system(size: 27, weight: .bold, design: .rounded))
-                    .foregroundStyle(MoneyLensTheme.text)
-
-                Text("91% itemized")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(MoneyLensTheme.teal)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(MoneyLensTheme.teal.opacity(0.14))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(MoneyLensTheme.teal.opacity(0.35), lineWidth: 0.5)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            }
-
-            HStack(spacing: 8) {
-                MetricTile(value: "5", title: "Orders")
-                MetricTile(value: "3", title: "Sources")
-                MetricTile(value: "\(max(1, SampleData.transactions.count - 4))", title: "Alerts")
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Recorded spending").font(.subheadline).foregroundStyle(MoneyLensTheme.mutedText)
+            Text(AppFormatters.currency(total)).font(.system(size: 34, weight: .bold, design: .rounded)).foregroundStyle(MoneyLensTheme.text)
+            HStack(spacing: 10) {
+                MetricTile(value: "\(rows.count)", title: "Expenses")
+                MetricTile(value: "\(Set(rows.map(\.merchant)).count)", title: "Merchants")
+                MetricTile(value: rows.isEmpty ? "—" : "\(itemizedPercent)%", title: "With items")
             }
         }
-        .padding(.bottom, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -157,7 +181,7 @@ private struct DonutChart: View {
                 Text(AppFormatters.currency(total))
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(MoneyLensTheme.text)
-                Text("June 2026")
+                Text("Recorded total")
                     .font(.system(size: 8))
                     .foregroundStyle(MoneyLensTheme.mutedText)
             }
@@ -185,6 +209,7 @@ private struct MerchantBars: View {
             VStack(alignment: .leading, spacing: 8) {
                 MoneyLensSectionLabel(title: "Top merchants")
 
+                if merchants.isEmpty { Text("No merchant spending this month.").foregroundStyle(.secondary) }
                 ForEach(merchants) { merchant in
                     VStack(spacing: 3) {
                         HStack {
@@ -238,6 +263,7 @@ private struct RecentOrders: View {
             VStack(alignment: .leading, spacing: 4) {
                 MoneyLensSectionLabel(title: "Recent orders")
 
+                if transactions.isEmpty { Text("No expenses this month.").foregroundStyle(.secondary) }
                 ForEach(transactions) { transaction in
                     TransactionRow(transaction: transaction, showsDivider: transaction.id != transactions.last?.id)
                 }

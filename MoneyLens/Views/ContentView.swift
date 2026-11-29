@@ -4,6 +4,14 @@ struct ContentView: View {
     @EnvironmentObject private var appState: AppState
 
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        desktop
+        #else
+        mobileTabs
+        #endif
+    }
+
+    private var mobileTabs: some View {
         TabView(selection: $appState.activeTab) {
             DashboardView()
                 .tabItem {
@@ -49,6 +57,93 @@ struct ContentView: View {
                 .tag(6)
         }
     }
+
+    #if targetEnvironment(macCatalyst)
+    private struct Destination: Identifiable {
+        var id: Int
+        var title: String
+        var icon: String
+    }
+
+    private let primaryDestinations = [
+        Destination(id: 0, title: "Dashboard", icon: "chart.pie"),
+        Destination(id: 1, title: "Expenses", icon: "list.bullet.rectangle"),
+        Destination(id: 2, title: "Import receipts", icon: "square.and.arrow.down"),
+        Destination(id: 3, title: "Insights", icon: "chart.bar.xaxis")
+    ]
+    private let financeDestinations = [
+        Destination(id: 4, title: "Markets", icon: "chart.line.uptrend.xyaxis"),
+        Destination(id: 5, title: "Coach", icon: "message"),
+        Destination(id: 6, title: "Payment review", icon: "qrcode"),
+        Destination(id: 8, title: "Portfolio", icon: "briefcase"),
+        Destination(id: 9, title: "Bills", icon: "calendar")
+    ]
+    private let deviceDestinations = [
+        Destination(id: 7, title: "Sync & backups", icon: "arrow.triangle.2.circlepath"),
+        Destination(id: 10, title: "Security", icon: "shield")
+    ]
+
+    private var desktop: some View {
+        HStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("MoneyLens").font(.title2.weight(.semibold))
+                    Button {
+                        appState.requestImport(.manual)
+                    } label: {
+                        Label("New expense", systemImage: "plus").frame(maxWidth: .infinity, alignment: .leading)
+                    }.buttonStyle(.borderedProminent)
+                    sidebarSection("EXPENSES", primaryDestinations)
+                    sidebarSection("FINANCE", financeDestinations)
+                    sidebarSection("DEVICE", deviceDestinations)
+                    Text("Local workspace").font(.caption).foregroundStyle(.secondary)
+                }.padding(16)
+            }
+            .frame(width: 218)
+            .background(MoneyLensTheme.elevated)
+            Divider()
+            desktopDestination.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(minWidth: 920, minHeight: 620)
+        .background(MoneyLensTheme.background)
+    }
+
+    private func sidebarSection(_ title: String, _ destinations: [Destination]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 4)
+            ForEach(destinations) { destination in
+                Button {
+                    appState.activeTab = destination.id
+                } label: {
+                    Label(destination.title, systemImage: destination.icon)
+                        .font(.system(size: 13, weight: appState.activeTab == destination.id ? .semibold : .regular))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(appState.activeTab == destination.id ? MoneyLensTheme.teal.opacity(0.16) : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(appState.activeTab == destination.id ? .isSelected : [])
+            }
+        }
+    }
+
+    @ViewBuilder private var desktopDestination: some View {
+        switch appState.activeTab {
+        case 1: TransactionsView()
+        case 2: ImportView()
+        case 3: InsightsView()
+        case 4: MarketPulseView()
+        case 5: CoachView()
+        case 6: PayView()
+        case 7: SourcesView()
+        case 8: PortfolioView()
+        case 9: BillsCockpitView()
+        case 10: NavigationStack { SecurityCenterView() }
+        default: DashboardView()
+        }
+    }
+    #endif
 }
 
 #Preview {

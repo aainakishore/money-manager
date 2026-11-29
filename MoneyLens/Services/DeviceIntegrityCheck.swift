@@ -5,7 +5,9 @@ public enum DeviceIntegrityCheck {
     public static func runHeuristics() -> [String] {
         var signals: [String] = []
 
-        #if targetEnvironment(simulator)
+        #if targetEnvironment(macCatalyst)
+        // iOS jailbreak path heuristics are not meaningful on macOS.
+        #elseif targetEnvironment(simulator)
         signals.append("Running on simulator (integrity check skipped)")
         #else
         let suspiciousPaths = [

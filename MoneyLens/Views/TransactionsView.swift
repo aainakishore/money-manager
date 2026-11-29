@@ -7,6 +7,10 @@ struct TransactionsView: View {
     @State private var category: SpendCategory?
     @State private var period = "All time"
     @State private var sort = "Newest"
+    #if targetEnvironment(macCatalyst)
+    @State private var selectedExpense: SpendTransaction?
+    @FocusState private var searchFocused: Bool
+    #endif
     private var filtered: [SpendTransaction] {
         let calendar = Calendar.current
         let now = Date()
@@ -29,6 +33,9 @@ struct TransactionsView: View {
                     MoneyLensCard {
                         VStack(alignment: .leading, spacing: 8) {
                             TextField("Merchant, item, category, invoice...", text: $search).textFieldStyle(.roundedBorder)
+                            #if targetEnvironment(macCatalyst)
+                                .focused($searchFocused)
+                            #endif
                             Picker("Category", selection: $category) {
                                 Text("All categories").tag(nil as SpendCategory?)
                                 ForEach(SpendCategory.allCases) { group in Text(group.title).tag(Optional(group)) }
@@ -45,6 +52,32 @@ struct TransactionsView: View {
                     }
                     MoneyLensCard {
                         LazyVStack(spacing: 0) {
+                            #if targetEnvironment(macCatalyst)
+                            HStack(spacing: 12) {
+                                Text("Merchant").frame(maxWidth: .infinity, alignment: .leading)
+                                Text("Date").frame(width: 105, alignment: .leading)
+                                Text("Category").frame(width: 160, alignment: .leading)
+                                Text("Amount").frame(width: 100, alignment: .trailing)
+                            }.font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.vertical, 10)
+                            Divider()
+                            ForEach(filtered) { transaction in
+                                Button { selectedExpense = transaction } label: {
+                                    HStack(spacing: 12) {
+                                        HStack(spacing: 8) {
+                                            MerchantIconView(merchant: transaction.merchant, category: transaction.category)
+                                            VStack(alignment: .leading) {
+                                                Text(transaction.merchant).font(.subheadline.weight(.medium)).lineLimit(1)
+                                                Text("\(transaction.items.count) items").font(.caption).foregroundStyle(.secondary)
+                                            }
+                                        }.frame(maxWidth: .infinity, alignment: .leading)
+                                        Text(AppFormatters.shortDate.string(from: transaction.date)).frame(width: 105, alignment: .leading)
+                                        Text(transaction.subcategory ?? transaction.category.title).lineLimit(2).frame(width: 160, alignment: .leading)
+                                        Text(AppFormatters.currency(transaction.amount)).monospacedDigit().frame(width: 100, alignment: .trailing)
+                                    }.font(.subheadline).padding(.vertical, 8).contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                                Divider()
+                            }
+                            #else
                             ForEach(filtered) { transaction in
                                 NavigationLink {
                                     TransactionDetailView(transaction: transaction)
@@ -52,12 +85,25 @@ struct TransactionsView: View {
                                     TransactionRow(transaction: transaction, showsDivider: transaction.id != filtered.last?.id)
                                 }.buttonStyle(.plain)
                             }
+                            #endif
                             if filtered.isEmpty { Text("No matching expenses").foregroundStyle(.secondary) }
                         }
                     }
                 }
             }
-            .navigationTitle("Orders")
+            .navigationTitle("Expenses")
+            #if targetEnvironment(macCatalyst)
+            .toolbar {
+                Button { searchFocused = true } label: { Label("Find expenses", systemImage: "magnifyingglass") }
+                    .keyboardShortcut("f", modifiers: .command)
+            }
+            .sheet(item: $selectedExpense) { transaction in
+                NavigationStack {
+                    TransactionDetailView(transaction: transaction)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { selectedExpense = nil } } }
+                }.frame(minWidth: 620, minHeight: 520)
+            }
+            #endif
         }
     }
 }

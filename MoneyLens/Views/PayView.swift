@@ -5,7 +5,7 @@ struct PayView: View {
     @EnvironmentObject private var store: SpendingStore
     @Environment(\.openURL) private var openURL
 
-    @State private var upiLink = "upi://pay?pa=merchant@upi&pn=Merchant&am=200"
+    @State private var upiLink = ""
     @State private var selectedApp: UPILinkService.TargetApp = .anyUPI
     @State private var status = "Paste UPI link or scan a QR image, then tap Pay and record."
     @State private var selectedPhoto: PhotosPickerItem?
@@ -83,6 +83,10 @@ struct PayView: View {
                                         .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(PrimaryMoneyLensButtonStyle())
+                                #if targetEnvironment(macCatalyst)
+                                .disabled(true)
+                                Text("Launch UPI payments on your phone. Mac supports QR preview and recorded payment review.").font(.caption).foregroundStyle(.secondary)
+                                #endif
                                 .padding(.top, 2)
                             }
                         }
@@ -105,6 +109,10 @@ struct PayView: View {
     }
 
     private func payAndRecord(_ parsed: UPIParsedLink) {
+        #if targetEnvironment(macCatalyst)
+        status = "UPI payment handoff is available on iPhone only."
+        return
+        #else
         guard let url = service.buildOpenURL(from: upiLink, targetApp: selectedApp) else {
             status = "Could not build payment URL."
             return
@@ -142,6 +150,7 @@ struct PayView: View {
                 status = "Could not open \(selectedApp.title). Try 'Any UPI app'."
             }
         }
+        #endif
     }
 
     @MainActor
