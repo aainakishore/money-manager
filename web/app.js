@@ -811,10 +811,10 @@ function transactionRow(tx, showDelete = false) {
       <div class="tx-icon" style="background:${color}22;color:${color};font-size:17px;line-height:1">${merchantIconMarkup(tx.merchant,emoji)}</div>
       <div class="tx-meta">
         <strong>${esc(tx.merchant||"Unconfirmed merchant")}</strong>
-        <span>${(tx.items || []).length} items · ${esc(tx.subcategory||meta.name)} · ${esc(tx.date||"Date needs confirmation")}</span>
+        <span class="tx-category">${esc(tx.subcategory||meta.name)}</span><span class="tx-date">${esc(tx.date||"Date needs confirmation")} · ${(tx.items || []).length} items</span>
       </div>
       <div class="tx-amount">${fmt(tx.amount)}</div>
-      ${showDelete ? `<button data-delete="${esc(tx.id)}" aria-label="Delete" style="background:none;border:none;color:rgba(239,68,68,.7);font-size:16px;padding:4px 6px;cursor:pointer">✕</button>` : ""}
+      ${showDelete ? `<button data-delete="${esc(tx.id)}" aria-label="Delete expense" class="tx-delete">✕</button>` : ""}
     </div>`;
 }
 
@@ -1182,9 +1182,18 @@ function expenseMatches(tx, filters={}){
  return search.toLowerCase().trim().split(/\s+/).every(t=>hay.includes(t));
 }
 function orders(){
- return '<h1 class="screen-title">Expenses</h1><div class="actions"><button class="primary" id="manualOrder">+ Add expense</button><button class="secondary" id="merchantIconsBtn">Merchant icons</button><button class="secondary" id="syncBtn">Encrypted sync</button></div><section class="card order-filters"><label>Search<input id="orderSearch" placeholder="Merchant, item, category, invoice"></label><label>Category<select id="orderCategory"><option value="">All categories</option>'+categoryOptions("")+'</select></label><label>From<input id="orderFrom" type="date"></label><label>To<input id="orderTo" type="date"></label><label>Sort<select id="orderSort"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="high">Highest amount</option><option value="low">Lowest amount</option></select></label><button class="secondary" id="clearOrderFilters">Clear filters</button><p id="orderSummary" role="status"></p></section><section class="card" id="orderResults">'+
+ return '<div class="expenses-heading"><h1 class="screen-title">Expenses</h1><p class="page-subtitle">Your purchases and payment history</p></div>'+
+ '<div class="expense-toolbar"><button class="primary" id="manualOrder">+ Add expense</button><details class="expense-tools"><summary>Tools <span aria-hidden="true">⌄</span></summary><div class="expense-tool-menu"><button class="secondary" id="merchantIconsBtn">Merchant icons</button><button class="secondary" id="syncBtn">Encrypted sync</button><button class="secondary" id="addCategoryBtn">Create custom category</button></div></details></div>'+
+ '<section class="card order-filters"><label class="order-search-label">Search expenses<input id="orderSearch" type="search" placeholder="Merchant, item or invoice" autocomplete="off"></label>'+
+ '<details id="orderFilterDetails" class="filter-details"><summary>Filters &amp; sorting <span id="orderFilterCount" class="filter-count" hidden></span></summary>'+
+ '<div class="filter-grid"><label class="filter-category">Category<select id="orderCategory"><option value="">All categories</option>'+categoryOptions("")+'</select></label>'+
+ '<label class="filter-date">From<input id="orderFrom" type="date"></label><label class="filter-date">To<input id="orderTo" type="date"></label>'+
+ '<label class="filter-sort">Sort by<select id="orderSort"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="high">Highest amount</option><option value="low">Lowest amount</option></select></label>'+
+ '<button class="secondary filter-clear" id="clearOrderFilters">Clear filters</button></div></details></section>'+
+ '<section class="order-summary" id="orderSummary" role="status"><div><span class="summary-label">Matching expenses</span><strong id="orderCount">0 expenses</strong></div><div class="summary-total"><span class="summary-label">Recorded total</span><strong id="orderTotal">'+fmt(0)+'</strong></div></section>'+
+ '<section class="card order-results" id="orderResults">'+
  [...state.transactions].sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(tx=>'<div class="order-entry" data-tx-id="'+esc(tx.id)+'">'+transactionRow(tx,true)+'<div id="edit-'+esc(tx.id)+'" hidden></div></div>').join("")+
- '<p id="noOrderResults" hidden>No matching expenses.</p></section><button class="secondary" id="addCategoryBtn">+ Create custom category</button>';
+ '<div id="noOrderResults" class="expense-empty" hidden><span class="empty-symbol" aria-hidden="true">＋</span><h2 id="emptyTitle">No expenses yet</h2><p id="emptyDescription">Add your first purchase or import a receipt to get started.</p><button class="secondary" id="emptyAddExpense">Add first expense</button></div></section>';
 }
 function filterOrders(){
  const value=id=>document.getElementById(id)?.value||"";
@@ -1194,8 +1203,16 @@ function filterOrders(){
  rows.sort((a,b)=>{const x=byId.get(a.dataset.txId),y=byId.get(b.dataset.txId);return sort==="high"?y.amount-x.amount:sort==="low"?x.amount-y.amount:sort==="oldest"?(x.date||"").localeCompare(y.date||""):(y.date||"").localeCompare(x.date||"");});
  let count=0,total=0;
  for(const row of rows){const tx=byId.get(row.dataset.txId);row.hidden=!expenseMatches(tx,filters);if(!row.hidden){count++;total+=Number(tx.amount);}root.appendChild(row);}
- document.getElementById("orderSummary").textContent=count+" expenses · "+fmt(total);
- document.getElementById("noOrderResults").hidden=count!==0;
+ document.getElementById("orderCount").textContent=count+(count===1?" expense":" expenses");
+ document.getElementById("orderTotal").textContent=fmt(total);
+ const activeCount=Number(!!filters.category)+Number(!!filters.from)+Number(!!filters.to)+Number(sort!=="newest");
+ const indicator=document.getElementById("orderFilterCount");indicator.textContent=activeCount;indicator.hidden=!activeCount;
+ const empty=document.getElementById("noOrderResults"),first=state.transactions.length===0;
+ empty.hidden=count!==0;
+ document.getElementById("emptyTitle").textContent=first?"No expenses yet":"No matching expenses";
+ document.getElementById("emptyDescription").textContent=first?"Add your first purchase or import a receipt to get started.":"Try another search or clear your filters.";
+ document.getElementById("emptyAddExpense").hidden=!first;
+ root.appendChild(empty);
 }
 async function cropMerchantPhoto(file){
  if(!file||file.size>25_000_000)throw Error("Choose an image smaller than 25 MB");
@@ -1230,18 +1247,18 @@ function showMerchantIcons(){
 // ─── Import screen ────────────────────────────────────────────────────────────
 function importScreen() {
   return `
-    <h1 class="screen-title">Import order</h1>
+    <h1 class="screen-title">Import receipt</h1>
     <section class="card">
       <label class="eyebrow" for="receiptText">Paste order text from Amazon, Swiggy, Blinkit…</label>
       <textarea id="receiptText" aria-label="Order text"
         placeholder="Paste order text from Amazon, Swiggy, Blinkit, Zomato…">${esc(state.receiptText)}</textarea>
-      <div class="actions">
+      <div class="actions import-actions">
         <button class="primary" id="parseText">Parse text</button>
         <label class="secondary file-button" aria-label="Upload PDF or screenshot">
-          Choose file<input id="imageInput" type="file" accept="image/*,application/pdf" />
+          Choose PDF or photo<input id="imageInput" type="file" accept="image/*,application/pdf" />
         </label>
-        <button class="secondary" id="loadSample" aria-label="Load sample">Demo</button>
-        <button class="secondary" id="resetText" aria-label="Clear">✕</button>
+        <button class="secondary" id="loadSample" aria-label="Load sample">Load example</button>
+        <button class="secondary" id="resetText" aria-label="Clear">Clear text</button>
       </div>
     </section>
     <div id="parsedSlot">${state.parsed ? parsedCard(state.parsed) : ""}</div>
@@ -1376,7 +1393,7 @@ function insights() {
 function render() {
   document.querySelector("#app").innerHTML = `
     <div class="app-shell"><div class="phone">
-      <header class="status"><span>MoneyLens</span></header>
+      <header class="status"><span>MoneyLens</span><span class="workspace-label">Personal finance</span></header>
       <main class="main">
         <section class="screen ${state.tab === "dashboard" ? "active" : ""}" id="dashboard">${dashboard()}</section>
         <section class="screen ${state.tab === "orders"    ? "active" : ""}" id="orders">${orders()}</section>
@@ -1384,7 +1401,7 @@ function render() {
         <section class="screen ${state.tab === "insights"  ? "active" : ""}" id="insights">${insights()}</section>
       </main>
       <nav class="tabbar" aria-label="App navigation">
-        ${[["dashboard","◔","Dashboard"],["orders","☷","Orders"],["import","↥","Import"],["insights","◌","Insights"]]
+        ${[["dashboard","◔","Dashboard"],["orders","☷","Expenses"],["import","↥","Import"],["insights","◌","Insights"]]
       .map(([id, icon, label]) => `
             <button class="tab ${state.tab === id ? "active" : ""}" data-tab="${id}" aria-label="${label}" ${state.tab === id ? 'aria-current="page"' : ""}>
               <span class="tab-icon" aria-hidden="true">${icon}</span><span class="tab-label">${label}</span>
@@ -1508,11 +1525,16 @@ function bindEvents() {
     finally{input.disabled=false;}
   });
 
-  document.querySelector("#manualOrder")?.addEventListener("click",()=>{
+  const startManualExpense=()=>{
     state.parsed={id:uid(),merchant:"",date:localDate(),amount:0,category:"Other",items:[],source:"manual"};
     state.receiptText="";state.tab="import";render();
-  });
-  for(const id of ["orderSearch","orderCategory","orderFrom","orderTo","orderSort"])document.getElementById(id)?.addEventListener("input",filterOrders);
+  };
+  document.getElementById("manualOrder")?.addEventListener("click",startManualExpense);
+  document.getElementById("emptyAddExpense")?.addEventListener("click",startManualExpense);
+  for(const id of ["orderSearch","orderCategory","orderFrom","orderTo","orderSort"]){
+    const control=document.getElementById(id);control?.addEventListener("input",filterOrders);
+    if(id!=="orderSearch")control?.addEventListener("change",filterOrders);
+  }
   document.getElementById("clearOrderFilters")?.addEventListener("click",()=>{for(const id of ["orderSearch","orderCategory","orderFrom","orderTo"])document.getElementById(id).value="";document.getElementById("orderSort").value="newest";filterOrders();});
   document.getElementById("merchantIconsBtn")?.addEventListener("click",showMerchantIcons);
   document.getElementById("syncBtn")?.addEventListener("click",showSyncDialog);
