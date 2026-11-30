@@ -15,13 +15,21 @@ struct DashboardView: View {
         NavigationStack {
             MoneyLensScreen {
                 VStack(alignment: .leading, spacing: 16) {
-                    HStack {
-                        Button { shiftMonth(-1) } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Previous month")
-                        Text(month.formatted(.dateTime.month(.wide).year())).font(.title3.weight(.semibold))
-                        Button { shiftMonth(1) } label: { Image(systemName: "chevron.right") }.accessibilityLabel("Next month")
-                        Spacer()
-                        Button("This month") { month = Date() }
+                    HStack(spacing: 8) {
+                        Button { shiftMonth(-1) } label: {
+                            Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                        }.accessibilityLabel("Previous month")
+                        Button { month = Date() } label: {
+                            Text(month.formatted(.dateTime.month(.wide).year()))
+                                .font(.headline).foregroundStyle(MoneyLensTheme.text)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }.accessibilityHint("Return to the current month")
+                        Button { shiftMonth(1) } label: {
+                            Image(systemName: "chevron.right").frame(width: 44, height: 44)
+                        }.accessibilityLabel("Next month")
                     }
+                    .buttonStyle(.plain)
+                    .background(MoneyLensTheme.elevated, in: RoundedRectangle(cornerRadius: 12))
                     MonthHeader(total: total, rows: monthRows)
                     #if targetEnvironment(macCatalyst)
                     HStack(alignment: .top, spacing: 18) {
@@ -66,41 +74,41 @@ private struct MonthHeader: View {
     private var itemizedPercent: Int { rows.isEmpty ? 0 : Int((Double(itemizedCount) / Double(rows.count) * 100).rounded()) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Recorded spending").font(.subheadline).foregroundStyle(MoneyLensTheme.mutedText)
-            Text(AppFormatters.currency(total)).font(.system(size: 34, weight: .bold, design: .rounded)).foregroundStyle(MoneyLensTheme.text)
-            HStack(spacing: 10) {
-                MetricTile(value: "\(rows.count)", title: "Expenses")
-                MetricTile(value: "\(Set(rows.map(\.merchant)).count)", title: "Merchants")
-                MetricTile(value: rows.isEmpty ? "—" : "\(itemizedPercent)%", title: "With items")
+        MoneyLensCard {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Recorded spending").font(.subheadline).foregroundStyle(MoneyLensTheme.mutedText)
+                Text(AppFormatters.currency(total))
+                    .font(.system(.largeTitle, design: .default, weight: .semibold))
+                    .monospacedDigit().foregroundStyle(MoneyLensTheme.text)
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                Divider()
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 12) {
+                        MetricTile(value: "\(rows.count)", title: "Expenses")
+                        MetricTile(value: "\(Set(rows.map(\.merchant)).count)", title: "Merchants")
+                        MetricTile(value: rows.isEmpty ? "—" : "\(itemizedPercent)%", title: "With items")
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        MetricTile(value: "\(rows.count)", title: "Expenses")
+                        MetricTile(value: "\(Set(rows.map(\.merchant)).count)", title: "Merchants")
+                        MetricTile(value: rows.isEmpty ? "—" : "\(itemizedPercent)%", title: "With items")
+                    }
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 private struct MetricTile: View {
     var value: String
     var title: String
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(MoneyLensTheme.text)
-            Text(title)
-                .font(.system(size: 9))
-                .foregroundStyle(MoneyLensTheme.mutedText)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(value).font(.title3.weight(.semibold)).monospacedDigit()
+            Text(title).font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
         }
+        .fixedSize(horizontal: true, vertical: false)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(MoneyLensTheme.elevated)
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(MoneyLensTheme.border.opacity(0.8), lineWidth: 0.5)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -110,32 +118,32 @@ private struct CategoryDonutCard: View {
 
     var body: some View {
         MoneyLensCard {
-            VStack(alignment: .leading, spacing: 8) {
-                MoneyLensSectionLabel(title: "By category")
-
-                HStack(spacing: 10) {
-                    DonutChart(categories: categories, total: total)
-                        .frame(width: 110, height: 110)
-
-                    VStack(spacing: 6) {
-                        ForEach(categories) { categorySpend in
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(categorySpend.category.tint)
-                                    .frame(width: 6, height: 6)
-
-                                Text(categorySpend.category.title)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(MoneyLensTheme.text.opacity(0.72))
-                                    .lineLimit(1)
-
-                                Spacer(minLength: 8)
-
-                                Text(AppFormatters.currency(categorySpend.amount))
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(MoneyLensTheme.text)
+            VStack(alignment: .leading, spacing: 14) {
+                MoneyLensSectionLabel(title: "Spending by category")
+                if categories.isEmpty {
+                    Text("No recorded spending this month.").font(.subheadline).foregroundStyle(MoneyLensTheme.mutedText)
+                } else {
+                    ForEach(categories) { row in
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(row.category.title).font(.subheadline)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(AppFormatters.currency(row.amount))
+                                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
+                            GeometryReader { proxy in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(MoneyLensTheme.border)
+                                    Capsule().fill(MoneyLensTheme.teal)
+                                        .frame(width: proxy.size.width * CGFloat(total > 0 ? max(0, min(1, row.amount.doubleValue / total.doubleValue)) : 0))
+                                }
+                            }.frame(height: 5)
                         }
+                    }
+                    if total > categories.reduce(Decimal.zero, { $0 + $1.amount }) {
+                        Text("Showing top categories").font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
                     }
                 }
             }
@@ -214,11 +222,11 @@ private struct MerchantBars: View {
                     VStack(spacing: 3) {
                         HStack {
                             Text(merchant.merchant)
-                                .font(.system(size: 11))
+                                .font(.subheadline)
                                 .foregroundStyle(MoneyLensTheme.text.opacity(0.76))
                             Spacer()
                             Text(AppFormatters.currency(merchant.amount))
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.subheadline.weight(.semibold)).monospacedDigit()
                                 .foregroundStyle(MoneyLensTheme.text)
                         }
 
@@ -231,7 +239,7 @@ private struct MerchantBars: View {
                                     .frame(width: proxy.size.width * widthRatio(for: merchant.amount))
                             }
                         }
-                        .frame(height: 3)
+                        .frame(height: 5)
                     }
                     .padding(.bottom, 4)
                 }

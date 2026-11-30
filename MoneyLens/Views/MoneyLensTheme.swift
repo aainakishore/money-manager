@@ -1,13 +1,13 @@
 import SwiftUI
 
 enum MoneyLensTheme {
-    static let background = Color(hex: 0x080B14)
-    static let elevated = Color.white.opacity(0.055)
+    static let background = Color(hex: 0x101512)
+    static let elevated = Color(hex: 0x1C231F)
     static let elevatedStrong = Color.white.opacity(0.08)
     static let border = Color.white.opacity(0.10)
     static let text = Color(hex: 0xF0F2F5)
-    static let mutedText = Color(hex: 0xF0F2F5).opacity(0.48)
-    static let teal = Color(hex: 0x00C9A7)
+    static let mutedText = Color(hex: 0xB2BCB5)
+    static let teal = Color(hex: 0xA6D8B5)
     static let violet = Color(hex: 0x7C5CF0)
     static let red = Color(hex: 0xEF4444)
     static let orange = Color(hex: 0xF97316)
@@ -51,8 +51,8 @@ struct MoneyLensCard<Content: View>: View {
 
     var body: some View {
         content
-            .padding(.horizontal, 13)
-            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
             .background(MoneyLensTheme.elevated)
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
@@ -67,9 +67,9 @@ struct MoneyLensSectionLabel: View {
     var title: String
 
     var body: some View {
-        Text(title.uppercased())
-            .font(.system(size: 10, weight: .semibold))
-            .tracking(0.5)
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .tracking(0.25)
             .foregroundStyle(MoneyLensTheme.mutedText)
     }
 }
@@ -91,14 +91,31 @@ struct MoneyLensScreen<Content: View>: View {
                 .padding(.bottom, 32)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 #else
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
+                .frame(maxWidth: 640, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
+                .frame(maxWidth: .infinity, alignment: .top)
                 #endif
         }
         .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
         .background(MoneyLensTheme.background.ignoresSafeArea())
         .toolbarBackground(MoneyLensTheme.background, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+    }
+}
+
+
+extension View {
+    /// Full-width input with a readable label supplied by the containing form.
+    func moneyLensField() -> some View {
+        self.font(.body)
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .background(MoneyLensTheme.background, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(MoneyLensTheme.border, lineWidth: 1))
     }
 }

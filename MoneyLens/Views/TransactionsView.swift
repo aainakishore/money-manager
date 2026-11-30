@@ -7,6 +7,8 @@ struct TransactionsView: View {
     @State private var category: SpendCategory?
     @State private var period = "All time"
     @State private var sort = "Newest"
+    @State private var showFilters = false
+    @EnvironmentObject private var appState: AppState
     #if targetEnvironment(macCatalyst)
     @State private var selectedExpense: SpendTransaction?
     @FocusState private var searchFocused: Bool
@@ -32,10 +34,20 @@ struct TransactionsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     MoneyLensCard {
                         VStack(alignment: .leading, spacing: 8) {
-                            TextField("Merchant, item, category, invoice...", text: $search).textFieldStyle(.roundedBorder)
-                            #if targetEnvironment(macCatalyst)
-                                .focused($searchFocused)
-                            #endif
+                            HStack(spacing: 10) {
+                                Image(systemName: "magnifyingglass").foregroundStyle(MoneyLensTheme.mutedText)
+                                TextField("Search expenses", text: $search)
+                                #if targetEnvironment(macCatalyst)
+                                    .focused($searchFocused)
+                                #endif
+                                if !search.isEmpty {
+                                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44) }
+                                        .accessibilityLabel("Clear search")
+                                }
+                            }.padding(.horizontal, 12).frame(minHeight: 48)
+                                .background(MoneyLensTheme.background, in: RoundedRectangle(cornerRadius: 10))
+                            DisclosureGroup("Filters & sorting", isExpanded: $showFilters) {
+                            VStack(alignment: .leading, spacing: 10) {
                             Picker("Category", selection: $category) {
                                 Text("All categories").tag(nil as SpendCategory?)
                                 ForEach(SpendCategory.allCases) { group in Text(group.title).tag(Optional(group)) }
@@ -47,7 +59,15 @@ struct TransactionsView: View {
                                 ForEach(["Newest", "Oldest", "Highest amount", "Lowest amount"], id: \.self) { Text($0).tag($0) }
                             }
                             Button("Clear filters") { search = ""; category = nil; period = "All time"; sort = "Newest" }
-                            Text("\(filtered.count) expenses · \(AppFormatters.currency(filtered.reduce(Decimal.zero) { $0 + $1.amount }))").font(.caption)
+                            }.padding(.top, 8)
+                            }
+                            .font(.subheadline)
+                            Divider()
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("\(filtered.count) expenses").font(.subheadline).foregroundStyle(MoneyLensTheme.mutedText)
+                                Spacer(minLength: 8)
+                                Text(AppFormatters.currency(filtered.reduce(Decimal.zero) { $0 + $1.amount })).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                            }
                         }
                     }
                     MoneyLensCard {
@@ -92,6 +112,12 @@ struct TransactionsView: View {
                 }
             }
             .navigationTitle("Expenses")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { appState.requestImport(.manual) } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("New expense")
+                }
+            }
             #if targetEnvironment(macCatalyst)
             .toolbar {
                 Button { searchFocused = true } label: { Label("Find expenses", systemImage: "magnifyingglass") }
@@ -114,35 +140,31 @@ struct TransactionRow: View {
     @EnvironmentObject private var store: SpendingStore
 
     var body: some View {
-        HStack(spacing: 9) {
-            MerchantIconView(merchant: transaction.merchant, category: transaction.category, size: 36)
-
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(alignment: .top, spacing: 12) {
+            MerchantIconView(merchant: transaction.merchant, category: transaction.category, size: 42)
+            VStack(alignment: .leading, spacing: 5) {
                 Text(transaction.merchant)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(MoneyLensTheme.text)
-                    .lineLimit(1)
-
-                Text(rowSubtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(MoneyLensTheme.mutedText)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 8)
-
+                    .lineLimit(2)
+                Text(transaction.subcategory ?? transaction.category.title)
+                    .font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("\(AppFormatters.shortDate.string(from: transaction.date)) · \(transaction.items.count) items")
+                    .font(.caption2).foregroundStyle(MoneyLensTheme.mutedText)
+            }.frame(maxWidth: .infinity, alignment: .leading)
             Text(AppFormatters.currency(transaction.amount))
-                .font(.system(size: 12, weight: .bold))
+                .font(.subheadline.weight(.semibold)).monospacedDigit()
                 .foregroundStyle(MoneyLensTheme.text)
-                .lineLimit(1)
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .layoutPriority(1)
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, 12)
+        .frame(minHeight: 64)
+        .contentShape(Rectangle())
         .overlay(alignment: .bottom) {
             if showsDivider {
-                Rectangle()
-                    .fill(Color.white.opacity(0.06))
-                    .frame(height: 0.5)
-                    .padding(.leading, 42)
+                Rectangle().fill(MoneyLensTheme.border).frame(height: 0.5).padding(.leading, 54)
             }
         }
     }
