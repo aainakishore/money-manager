@@ -285,3 +285,7 @@ An expense may be saved without individual line items. If saving fails, the Impo
 | Tests/MoneyLensCoreTests/ | Swift regression tests |
 
 PRs 1–8 are merged: web/native expense integrity, secure backups, retailer parsing, India taxonomy, personalization, encrypted file sync and Mac Catalyst. Next priorities are real-invoice benchmarking, physical device interoperability, complete app backups, optional automatic sync, finance/accounting correctness and signed distribution. See [roadmap](MoneyLens_Future_Roadmap.md) for earlier proposals; use this README for current setup and limitations.
+
+## Market Pulse research workspace
+
+Open More > Market Pulse on iPhone, or Markets on Mac. 23 indicator profiles (16 attempted feeds), 1M/3M/1Y history where available, quote timestamps, cache, basis-point changes, educational explanations, research lenses and hypothetical scenario lab. No paid key required for core research. Unofficial feeds may be delayed or unavailable. Reference-only indicators have official links, not fabricated values. Optional AI briefing may incur charges. See [Market Pulse research guide](MARKET_PULSE_RESEARCH.md).

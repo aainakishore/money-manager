@@ -1,387 +1,286 @@
 import SwiftUI
+import Charts
 
 struct MarketPulseView: View {
     @StateObject private var market = MarketDataService()
     @StateObject private var news = FinanceNewsService()
-
-    @State private var selectedIndicator: MarketIndicator?
+    @State private var selected: MarketIndicator?
     @State private var showSettings = false
+    @State private var filter = "All"
+    @State private var search = ""
     @AppStorage("anthropic_api_key") private var apiKey = ""
 
     var body: some View {
-        NavigationStack {
-            MoneyLensScreen {
-                VStack(alignment: .leading, spacing: 10) {
-                    refreshHeader
-                    liveSection
-                    sectionLabel("Macro indicators")
-                    referenceSection
-                    newsBriefingCard
-                }
-            }
-            .navigationTitle("Market Pulse")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 14) {
-                        Button { showSettings = true } label: {
-                            Image(systemName: "key.fill")
-                                .foregroundStyle(apiKey.isEmpty ? MoneyLensTheme.red : MoneyLensTheme.teal)
+        #if targetEnvironment(macCatalyst)
+        NavigationStack { workspace }
+        #else
+        workspace
+        #endif
+    }
+    private var workspace: some View {
+        MoneyLensScreen {
+            VStack(alignment: .leading, spacing: 18) {
+                overview
+                relationships
+                NavigationLink { MarketScenarioLab() } label: {
+                    MoneyLensCard {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Scenario laboratory").font(.headline)
+                                Text("Experiment with oil, the rupee, inflation and volatility.").font(.subheadline).foregroundStyle(MoneyLensTheme.mutedText)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
                         }
-
-                        Button {
-                            Task { await market.refreshAll() }
-                        } label: {
-                            Image(systemName: market.isRefreshing ? "hourglass" : "arrow.clockwise")
-                                .foregroundStyle(MoneyLensTheme.teal)
+                    }
+                }.buttonStyle(.plain)
+                TextField("Search indicators and concepts", text: $search).moneyLensField()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(["All"] + MarketCatalog.groups, id: \.self) { group in
+                            Button { filter = group } label: {
+                                Text(group).font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 44)
+                                    .background(filter == group ? MoneyLensTheme.teal.opacity(0.17) : MoneyLensTheme.elevated, in: Capsule())
+                            }.buttonStyle(.plain)
                         }
-                        .disabled(market.isRefreshing)
                     }
                 }
+                ForEach(MarketCatalog.groups, id: \.self) { group in
+                    let rows = market.indicators.filter { indicator in
+                        indicator.group == group && (filter == "All" || filter == group) &&
+                        (search.isEmpty || [indicator.name, indicator.shortDescription, indicator.mechanism].joined(separator: " ").localizedCaseInsensitiveContains(search))
+                    }
+                    if !rows.isEmpty {
+                        Text(group).font(.headline)
+                        ForEach(rows) { indicator in
+                            Button { selected = indicator } label: { MarketQuoteCard(indicator: indicator) }.buttonStyle(.plain)
+                        }
+                    }
+                }
+                briefing
+                Text("Educational research, not a trading recommendation. Quotes may be delayed or unavailable. Reference indicators never receive invented values.").font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
             }
-            .sheet(isPresented: $showSettings) { APIKeySheet() }
-            .sheet(item: $selectedIndicator) { IndicatorDetailSheet(indicator: $0) }
-            .task { await market.refreshAll() }
+        }
+        .navigationTitle("Market Pulse")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { Task { await market.refreshAll() } } label: { Image(systemName: "arrow.clockwise") }
+                    .disabled(market.isRefreshing).accessibilityLabel("Refresh market data")
+            }
+        }
+        .sheet(isPresented: $showSettings) { APIKeySheet() }
+        .sheet(item: $selected) { row in NavigationStack { MarketResearchDetail(indicator: row) } }
+        .task { await market.refreshAll() }
+    }
+    private var overview: some View {
+        MoneyLensCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Market intelligence").font(.title2.weight(.semibold))
+                Text("India in context: equities, volatility, money, currencies and commodities.").font(.subheadline).foregroundStyle(MoneyLensTheme.mutedText)
+                let feeds = market.indicators.filter(\.hasFeed)
+                let observed = feeds.filter { $0.observation != nil }
+                let recent = observed.filter { row in
+                    guard let date = row.observation?.asOf else { return false }
+                    return row.error == nil && Date().timeIntervalSince(date) <= 96 * 3600
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(observed.count)/\(feeds.count)").font(.title.monospacedDigit())
+                    Text("feeds with observations").font(.caption)
+                    Spacer()
+                    if market.isRefreshing { ProgressView() }
+                }
+                Text("\(recent.count) timestamped within 96 hours without a reported error. Coverage is not a market score. Holidays and delayed data matter.").font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
+                if let date = market.lastRefreshed { Text("Last refresh attempt: \(date.formatted(date: .abbreviated, time: .shortened))").font(.caption) }
+            }
         }
     }
-
-    private var refreshHeader: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Live market signals")
-                    .font(.system(size: 11))
-                    .foregroundStyle(MoneyLensTheme.mutedText)
-                if let date = market.lastRefreshed {
-                    Text("Updated \(RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date()))")
-                        .font(.system(size: 9))
-                        .foregroundStyle(MoneyLensTheme.mutedText.opacity(0.55))
+    private var relationships: some View {
+        MoneyLensCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Read markets together").font(.headline)
+                connection("Equity risk", "nifty", "vix", "Rising equities with rising volatility can indicate demand for protection despite gains. Falling volatility alone does not establish direction.")
+                Divider()
+                connection("India import pressure", "brent", "usd_inr", "Oil in dollars × rupees per dollar determines INR benchmark cost. Both rising compounds pressure; taxes and hedging change retail effects.")
+                Divider()
+                connection("Global financial conditions", "us_bond", "dxy", "Higher US yields and a stronger dollar can tighten external conditions, but growth and foreign flows shape the impact.")
+                Text("Compare timestamps before interpreting co-movements. Research lenses, not causal alerts.").font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
+            }
+        }
+    }
+    private func connection(_ title: String, _ first: String, _ second: String, _ explanation: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).font(.subheadline.weight(.semibold))
+            ForEach([first, second], id: \.self) { id in
+                if let row = market.indicators.first(where: { $0.id == id }) {
+                    Button { selected = row } label: {
+                        HStack {
+                            Text(row.name).font(.subheadline)
+                            Spacer()
+                            Text(row.formattedChange).font(.caption.monospacedDigit()).multilineTextAlignment(.trailing)
+                        }
+                    }.buttonStyle(.plain)
+                    Text(row.freshness()).font(.caption2).foregroundStyle(MoneyLensTheme.mutedText)
                 }
             }
-            Spacer()
-            if market.isRefreshing {
-                ProgressView()
-                    .scaleEffect(0.7)
-                    .tint(MoneyLensTheme.teal)
-            }
-        }
-        .padding(.bottom, 2)
-    }
-
-    private var liveSection: some View {
-        let live = market.indicators.filter { $0.yahooSymbol != nil || $0.isFearGreed }
-        return VStack(spacing: 8) {
-            ForEach(live) { indicator in
-                LiveIndicatorCard(indicator: indicator)
-                    .onTapGesture { selectedIndicator = indicator }
-            }
+            Text(explanation).font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
         }
     }
-
-    private var referenceSection: some View {
-        let references = market.indicators.filter { $0.yahooSymbol == nil && !$0.isFearGreed }
-        return VStack(spacing: 8) {
-            ForEach(references) { indicator in
-                ReferenceIndicatorCard(indicator: indicator)
-                    .onTapGesture { selectedIndicator = indicator }
+    private var briefing: some View {
+        MoneyLensCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Research briefing · optional AI").font(.headline)
+                Text("Core research works without an API key. Generating a briefing sends a market research request to Anthropic and may incur charges. No expense records are sent.").font(.subheadline).foregroundStyle(MoneyLensTheme.mutedText)
+                Button("API settings") { showSettings = true }
+                Button("Generate sourced briefing") { Task { await news.fetchDailySummary() } }.buttonStyle(.borderedProminent).disabled(apiKey.isEmpty || news.isLoading)
+                if news.isLoading { ProgressView() }
+                if let error = news.error { Text(error).font(.caption).foregroundStyle(MoneyLensTheme.orange) }
+                if let summary = news.summary {
+                    if let date = news.summaryDate { Text("Generated \(date.formatted(date: .abbreviated, time: .shortened))").font(.caption) }
+                    Text(summary).font(.subheadline).textSelection(.enabled)
+                    ForEach(news.sources, id: \.self) { source in
+                        if let url = URL(string: source) { Link(source, destination: url).font(.caption).lineLimit(2) }
+                    }
+                    if news.sources.isEmpty { Text("No machine-readable citations returned. Treat as unverified.").font(.caption).foregroundStyle(MoneyLensTheme.orange) }
+                }
             }
         }
     }
-
-    private var newsBriefingCard: some View {
+}
+private struct MarketQuoteCard: View {
+    let indicator: MarketIndicator
+    var body: some View {
         MoneyLensCard {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        sectionLabel("AI market briefing")
-                        if let date = news.summaryDate {
-                            Text("Generated \(RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date()))")
-                                .font(.system(size: 9))
-                                .foregroundStyle(MoneyLensTheme.mutedText.opacity(0.55))
-                        }
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(indicator.name).font(.headline)
+                        Text(indicator.shortDescription).font(.subheadline).foregroundStyle(MoneyLensTheme.mutedText)
                     }
-                    Spacer()
-                    generateButton
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
                 }
-
-                if news.isLoading {
-                    loadingRow("Searching market news...")
-                } else if let error = news.error {
-                    infoRow(icon: "info.circle.fill", color: MoneyLensTheme.orange, text: error)
-                } else if let summary = news.summary {
-                    Text(summary)
-                        .font(.system(size: 12))
-                        .foregroundStyle(MoneyLensTheme.text.opacity(0.85))
-                        .lineSpacing(3.5)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if apiKey.isEmpty {
-                    infoRow(icon: "key.fill", color: MoneyLensTheme.orange, text: "Tap the key icon to add your Anthropic API key and enable AI briefings.")
-                } else {
-                    Text("Tap Generate for today's India market briefing.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(MoneyLensTheme.mutedText)
-                }
-            }
-        }
-    }
-
-    private var generateButton: some View {
-        let disabled = news.isLoading || apiKey.isEmpty
-        return Button {
-            Task { await news.fetchDailySummary() }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: news.isLoading ? "hourglass" : "sparkles")
-                    .font(.system(size: 11))
-                Text(news.isLoading ? "Generating..." : (news.summary == nil ? "Generate" : "Refresh"))
-                    .font(.system(size: 11, weight: .semibold))
-            }
-            .foregroundStyle(disabled ? MoneyLensTheme.mutedText : MoneyLensTheme.teal)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(MoneyLensTheme.teal.opacity(disabled ? 0 : 0.12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(MoneyLensTheme.teal.opacity(disabled ? 0.15 : 0.3), lineWidth: 0.5)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-        }
-        .disabled(disabled)
-    }
-
-    private func sectionLabel(_ text: String) -> some View {
-        Text(text.uppercased())
-            .font(.system(size: 10, weight: .semibold))
-            .tracking(0.4)
-            .foregroundStyle(MoneyLensTheme.mutedText)
-            .padding(.top, 4)
-    }
-
-    private func loadingRow(_ text: String) -> some View {
-        HStack(spacing: 8) {
-            ProgressView().scaleEffect(0.7).tint(MoneyLensTheme.teal)
-            Text(text).font(.system(size: 11)).foregroundStyle(MoneyLensTheme.mutedText)
-        }
-    }
-
-    private func infoRow(icon: String, color: Color, text: String) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: icon)
-                .foregroundStyle(color)
-                .font(.system(size: 12))
-            Text(text)
-                .font(.system(size: 11))
-                .foregroundStyle(MoneyLensTheme.mutedText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
-private struct LiveIndicatorCard: View {
-    let indicator: MarketIndicator
-
-    var body: some View {
-        MoneyLensCard {
-            HStack(spacing: 12) {
-                Text(indicator.emoji)
-                    .font(.system(size: 20))
-                    .frame(width: 40, height: 40)
-                    .background(indicator.signal.color.opacity(0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(indicator.name)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(MoneyLensTheme.text)
-                    Text(indicator.shortDescription)
-                        .font(.system(size: 10))
-                        .foregroundStyle(MoneyLensTheme.mutedText)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
-                VStack(alignment: .trailing, spacing: 3) {
-                    if indicator.isLoading {
-                        ProgressView().scaleEffect(0.6).tint(MoneyLensTheme.teal)
-                    } else {
-                        Text(indicator.formattedValue)
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(MoneyLensTheme.text)
-                        if !indicator.formattedChange.isEmpty {
-                            Text(indicator.formattedChange)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(indicator.isPositiveChange ? MoneyLensTheme.teal : MoneyLensTheme.red)
-                        }
+                if indicator.hasFeed {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(indicator.formattedValue).font(.title3.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                        Spacer(minLength: 8)
+                        Text(indicator.formattedChange).font(.caption.monospacedDigit()).multilineTextAlignment(.trailing)
                     }
+                    if let points = indicator.observation?.window(days: 30), points.count >= 2 {
+                        Chart(points) { point in
+                            LineMark(x: .value("Date", point.date), y: .value("Value", point.value)).foregroundStyle(MoneyLensTheme.teal)
+                        }.chartYAxis(.hidden).chartXAxis(.hidden).chartYScale(domain: .automatic(includesZero: false)).frame(height: 42)
+                    }
+                    Text(indicator.reading).font(.subheadline.weight(.medium))
                 }
-
-                Image(systemName: indicator.signal.systemImage)
-                    .font(.system(size: 18))
-                    .foregroundStyle(indicator.signal.color)
+                Text(indicator.freshness()).font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
+                if let asOf = indicator.observation?.asOf { Text("As of \(asOf.formatted(date: .abbreviated, time: .shortened))").font(.caption2).foregroundStyle(MoneyLensTheme.mutedText) }
+                if indicator.isLoading { ProgressView().controlSize(.small) }
             }
         }
     }
 }
-
-private struct ReferenceIndicatorCard: View {
-    let indicator: MarketIndicator
-
-    var body: some View {
-        MoneyLensCard {
-            HStack(spacing: 12) {
-                Text(indicator.emoji)
-                    .font(.system(size: 20))
-                    .frame(width: 40, height: 40)
-                    .background(Color.white.opacity(0.06))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(indicator.name)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(MoneyLensTheme.text)
-                    Text(indicator.shortDescription)
-                        .font(.system(size: 10))
-                        .foregroundStyle(MoneyLensTheme.mutedText)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-
-                HStack(spacing: 3) {
-                    Text("Details")
-                        .font(.system(size: 10))
-                        .foregroundStyle(MoneyLensTheme.teal)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(MoneyLensTheme.mutedText)
-                }
-            }
-        }
-    }
-}
-
-private struct IndicatorDetailSheet: View {
+private struct MarketResearchDetail: View {
     let indicator: MarketIndicator
     @Environment(\.dismiss) private var dismiss
-
+    @State private var days = 90
     var body: some View {
-        NavigationStack {
-            MoneyLensScreen {
-                VStack(alignment: .leading, spacing: 12) {
-                    MoneyLensCard {
-                        HStack(alignment: .top, spacing: 14) {
-                            Text(indicator.emoji)
-                                .font(.system(size: 30))
-                                .frame(width: 56, height: 56)
-                                .background(indicator.signal.color.opacity(0.12))
-                                .clipShape(RoundedRectangle(cornerRadius: 14))
-
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(indicator.name)
-                                    .font(.system(size: 18, weight: .bold))
-                                    .foregroundStyle(MoneyLensTheme.text)
-
-                                HStack(spacing: 5) {
-                                    Image(systemName: indicator.signal.systemImage)
-                                    Text(indicator.signal.label)
-                                        .font(.system(size: 11, weight: .semibold))
-                                }
-                                .foregroundStyle(indicator.signal.color)
-
-                                if indicator.currentValue != nil {
-                                    Text(indicator.formattedValue)
-                                        .font(.system(size: 26, weight: .bold, design: .rounded))
-                                        .foregroundStyle(MoneyLensTheme.text)
-                                        .padding(.top, 2)
-                                    if !indicator.formattedChange.isEmpty {
-                                        Text(indicator.formattedChange)
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundStyle(indicator.isPositiveChange ? MoneyLensTheme.teal : MoneyLensTheme.red)
-                                    }
-                                }
-                            }
-                        }
+        MoneyLensScreen {
+            VStack(alignment: .leading, spacing: 16) {
+                MarketQuoteCard(indicator: indicator)
+                if let observation = indicator.observation {
+                    history(observation)
+                    if indicator.id == "vix" || indicator.id == "us_vix" {
+                        section("Translate volatility into a range", String(format: "At %.2f%% annualised volatility, approximate 30-day standard deviation is %.2f%% (VIX × √(30/365)). Not a direction, probability guarantee or price target.", observation.value, MarketMath.volatilityMove(annualPercent: observation.value, days: 30)))
                     }
-
-                    MoneyLensCard {
-                        VStack(alignment: .leading, spacing: 8) {
-                            MoneyLensSectionLabel(title: "What it measures")
-                            Text(indicator.detailDescription)
-                                .font(.system(size: 12))
-                                .foregroundStyle(MoneyLensTheme.text.opacity(0.85))
-                                .lineSpacing(3.5)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-
-                    MoneyLensCard {
-                        VStack(alignment: .leading, spacing: 10) {
-                            MoneyLensSectionLabel(title: "Reading the signal")
-
-                            SignalRow(icon: "arrow.up.circle.fill", color: MoneyLensTheme.teal, label: "Bullish", text: indicator.bullishCondition)
-                            Rectangle().fill(MoneyLensTheme.border).frame(height: 0.5)
-                            SignalRow(icon: "arrow.down.circle.fill", color: MoneyLensTheme.red, label: "Bearish", text: indicator.bearishCondition)
-                        }
-                    }
-
-                    if let url = URL(string: indicator.sourceURL) {
-                        Link(destination: url) {
-                            HStack {
-                                Image(systemName: "safari.fill")
-                                Text("Open source")
-                                    .font(.system(size: 12, weight: .semibold))
-                                Spacer()
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 11))
-                            }
-                            .foregroundStyle(MoneyLensTheme.teal)
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 11)
-                            .background(MoneyLensTheme.teal.opacity(0.08))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14)
-                                    .stroke(MoneyLensTheme.teal.opacity(0.22), lineWidth: 0.5)
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                        }
+                }
+                section("01 · What does it measure?", indicator.detailDescription)
+                section("02 · How does it work?", indicator.mechanism)
+                section("03 · If it rises", indicator.rising)
+                section("04 · If it falls", indicator.falling)
+                section("05 · Where it misleads", indicator.caveat)
+                section("06 · What to cross-check", indicator.crossCheck)
+                section("07 · Research exercise", "Write two competing explanations for the latest change. What would disprove each? Compare the same time periods and distinguish expectations from realised outcomes.")
+                MoneyLensCard {
+                    VStack(alignment: .leading, spacing: 9) {
+                        Text("Provenance").font(.headline)
+                        Text(indicator.provider).font(.subheadline)
+                        if let observation = indicator.observation { Text("Downloaded \(observation.fetchedAt.formatted(date: .abbreviated, time: .shortened))").font(.caption) }
+                        if let error = indicator.error { Text(error).font(.caption).foregroundStyle(MoneyLensTheme.orange) }
+                        if let url = URL(string: indicator.sourceURL) { Link("Read publisher or official methodology", destination: url) }
+                        Text("Provider data and official reference links are distinct. Not an exchange-certified real-time service.").font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
                     }
                 }
             }
-            .navigationTitle(indicator.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .fontWeight(.semibold)
-                        .tint(MoneyLensTheme.teal)
-                }
+        }.navigationTitle(indicator.name).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+    }
+    private func history(_ observation: MarketObservation) -> some View {
+        let points = observation.window(days: days)
+        return MoneyLensCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Historical context").font(.headline)
+                Picker("History", selection: $days) { Text("1M").tag(30); Text("3M").tag(90); Text("1Y").tag(365) }.pickerStyle(.segmented)
+                if points.count >= 2 {
+                    Chart(points) { point in
+                        LineMark(x: .value("Date", point.date), y: .value("Value", point.value)).foregroundStyle(MoneyLensTheme.teal)
+                    }.chartYScale(domain: .automatic(includesZero: false)).frame(height: 200)
+                    if let low = points.map(\.value).min(), let high = points.map(\.value).max() {
+                        Text("Window low: \(indicator.format(low))").font(.subheadline)
+                        Text("Window high: \(indicator.format(high))").font(.subheadline)
+                    }
+                    if let rank = observation.percentile { Text(String(format: "%.0f%% of available historical observations are at or below the latest value.", rank)).font(.caption) }
+                    Text("\(points.count) observations. History may include an incomplete current session and gaps. Price-only, not total return. Rank uses all available history.").font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
+                } else { Text("Not enough history for this window.").font(.subheadline) }
             }
         }
     }
+    private func section(_ title: String, _ text: String) -> some View {
+        MoneyLensCard { VStack(alignment: .leading, spacing: 8) { Text(title).font(.headline); Text(text).font(.body).fixedSize(horizontal: false, vertical: true) } }
+    }
 }
-
-private struct SignalRow: View {
-    let icon: String
-    let color: Color
-    let label: String
-    let text: String
-
+private struct MarketScenarioLab: View {
+    @State private var oil = 10.0
+    @State private var fx = 3.0
+    @State private var vix = 18.0
+    @State private var rate = 6.0
+    @State private var inflation = 4.0
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: icon)
-                .font(.system(size: 14))
-                .foregroundStyle(color)
-                .frame(width: 20)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(label)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(color)
-                Text(text)
-                    .font(.system(size: 11))
-                    .foregroundStyle(MoneyLensTheme.mutedText)
-                    .lineSpacing(2.5)
-                    .fixedSize(horizontal: false, vertical: true)
+        MoneyLensScreen {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Change assumptions, not your portfolio. All inputs hypothetical.").font(.subheadline)
+                MoneyLensCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Imported oil in rupees").font(.headline)
+                        input("Brent change", value: $oil, range: -30...50)
+                        input("USD/INR change", value: $fx, range: -15...15)
+                        Text(String(format: "%+.2f%% benchmark cost change", MarketMath.importCostChange(oilPercent: oil, fxPercent: fx))).font(.title3.weight(.semibold))
+                        Text("(1 + oil change) × (1 + FX change) − 1. Excludes hedging, shipping, taxes and retail policy.").font(.caption)
+                    }
+                }
+                MoneyLensCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Volatility translator").font(.headline)
+                        input("Annualised VIX", value: $vix, range: 5...60)
+                        Text(String(format: "±%.2f%% over 30 days", MarketMath.volatilityMove(annualPercent: vix, days: 30))).font(.title3.weight(.semibold))
+                        Text("Square-root-of-time standard deviation approximation, not a forecast or guaranteed interval.").font(.caption)
+                    }
+                }
+                MoneyLensCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Real interest rate").font(.headline)
+                        input("Nominal annual rate", value: $rate, range: 0...15)
+                        input("Annual inflation", value: $inflation, range: -2...15)
+                        Text(String(format: "%.2f%% real rate", MarketMath.realRate(nominalPercent: rate, inflationPercent: inflation))).font(.title3.weight(.semibold))
+                        Text("(1 + nominal rate) / (1 + inflation) − 1. Forward-looking real rates require expected inflation.").font(.caption)
+                    }
+                }
             }
+        }.navigationTitle("Scenario lab")
+    }
+    private func input(_ name: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading) {
+            Text("\(name): \(value.wrappedValue.formatted(.number.precision(.fractionLength(1))))%").font(.subheadline)
+            Slider(value: value, in: range, step: 0.5).accessibilityLabel(name)
         }
     }
 }
