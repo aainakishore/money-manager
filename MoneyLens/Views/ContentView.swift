@@ -53,7 +53,7 @@ struct ContentView: View {
                     MoneyLensCard {
                         VStack(alignment: .leading, spacing: 0) {
                             MoneyLensSectionLabel(title: "Money tools").padding(.bottom, 8)
-                            moreLink("Markets", "chart.line.uptrend.xyaxis") { MarketPulseView() }
+                            moreLink("Market Pulse", "chart.line.uptrend.xyaxis") { MarketPulseView() }
                             Divider()
                             moreLink("Spending coach", "message") { CoachView() }
                             Divider()
