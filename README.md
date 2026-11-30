@@ -57,6 +57,16 @@ A free Personal Team's provisioning profile normally expires after seven days. R
 
 Official references: [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device), [Apple developer account and Personal Team limits](https://developer.apple.com/help/account/basics/about-your-developer-account/).
 
+### If MoneyLens immediately closes on launch
+
+Older builds initialized CloudKit family sharing even without its signing entitlement. The offline build now disables the unfinished family sharing service, so no iCloud capability is required to launch MoneyLens. Do not add CloudKit capabilities or change your signing identity just to fix that crash. Update from main and run again with the same bundle identifier. If a different error remains, launch through Xcode, show the debug console (Shift-Command-Y), and inspect the first error or crash backtrace.
+
+If Git reports deleted Xcode project files, review `git status --short`. Restore only the missing tracked project files (this discards local changes to these two files, so preserve any signing changes you need first):
+
+```sh
+git restore --source=HEAD --staged --worktree -- MoneyLens.xcodeproj/project.pbxproj MoneyLens.xcodeproj/project.xcworkspace/contents.xcworkspacedata
+```
+
 **Update safety:** do not delete the existing app, change its bundle ID, reset the Keychain or clear browser website data to troubleshoot. Native storage now includes sync revision history, so older app versions may not read the upgraded format. If the original app still opens, export an encrypted backup before upgrading. A transaction-only backup does not include all app settings.
 
 ## 2. Set up bank SMS import with iPhone Shortcuts (optional)
@@ -243,7 +253,7 @@ Test URL import on a running iPhone simulator:
 xcrun simctl openurl booted 'moneylens://import?text=Rs.612%20debited%20to%20Swiggy'
 ```
 
-The [PR 8 native CI run](https://github.com/aainakishore/money-manager/actions/runs/46304483593) passed both native build jobs after the conditional SwiftUI correction. The [web regression run](https://github.com/aainakishore/money-manager/actions/runs/46304483676) also passed. Check the latest Actions runs after new commits. Automated builds do not substitute for physical-device testing.
+The [PR 8 native CI run](https://github.com/aainakishore/money-manager/actions/runs/46304483593) passed both native build jobs after the conditional SwiftUI correction. The [web regression run](https://github.com/aainakishore/money-manager/actions/runs/46304483676) also passed. Check the latest Actions runs after new commits. Native CI also installs and launches MoneyLens in an iPhone simulator and checks that it survives startup. This smoke check does not replace physical-device testing.
 
 ## 10. Before relying on it for your finances
 

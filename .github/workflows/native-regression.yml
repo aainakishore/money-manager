@@ -14,7 +14,9 @@ jobs:
       - run: swift test
       - run: swift run MoneyLensChecks
       - name: iOS Simulator build
-        run: xcodebuild -project MoneyLens.xcodeproj -scheme MoneyLens -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+        run: xcodebuild -project MoneyLens.xcodeproj -scheme MoneyLens -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/moneylens-ios" CODE_SIGNING_ALLOWED=NO build
+      - name: Launch iOS app without CloudKit entitlement
+        run: bash scripts/smoke-ios-launch.sh "$RUNNER_TEMP/moneylens-ios/Build/Products/Debug-iphonesimulator/MoneyLens.app"
   catalyst:
     runs-on: macos-15
     steps:

@@ -1,8 +1,6 @@
-import CloudKit
 import Foundation
 
-/// CloudKit-based family sharing service for shared dashboard summaries.
-/// Only aggregates are uploaded — never raw transactions or items.
+/// Reserved API for future family sharing. The offline build never contacts CloudKit.
 public actor FamilyShareService {
     public struct HouseholdSummary: Codable, Hashable {
         public var householdID: String
@@ -20,41 +18,22 @@ public actor FamilyShareService {
         }
     }
 
-    private let database = CKContainer.default().privateCloudDatabase
     public init() {}
 
-    public func upload(summary: HouseholdSummary) async throws {
-        let record = CKRecord(recordType: "FamilyHouseholdSummary")
-        record["householdID"] = summary.householdID as CKRecordValue
-        record["memberAlias"] = summary.memberAlias as CKRecordValue
-        record["monthlyTotal"] = NSDecimalNumber(decimal: summary.monthlyTotal)
-        record["topCategory"] = summary.topCategory as CKRecordValue
-        record["updatedAt"] = summary.updatedAt as CKRecordValue
+    /// The default build has no CloudKit entitlement. Never instantiate CKContainer.
+    public enum Unavailable: LocalizedError {
+        case notConfigured
 
-        _ = try await database.save(record)
+        public var errorDescription: String? {
+            "Family cloud sharing is not configured in this build. Your local expenses and encrypted file sync remain available."
+        }
+    }
+
+    public func upload(summary: HouseholdSummary) async throws {
+        throw Unavailable.notConfigured
     }
 
     public func fetchSummaries(householdID: String) async throws -> [HouseholdSummary] {
-        let predicate = NSPredicate(format: "householdID == %@", householdID)
-        let query = CKQuery(recordType: "FamilyHouseholdSummary", predicate: predicate)
-
-        let (results, _) = try await database.records(matching: query)
-        return results.compactMap { _, result in
-            guard case .success(let record) = result,
-                  let alias = record["memberAlias"] as? String,
-                  let totalNumber = record["monthlyTotal"] as? NSNumber,
-                  let topCategory = record["topCategory"] as? String,
-                  let updatedAt = record["updatedAt"] as? Date else {
-                return nil
-            }
-            return HouseholdSummary(
-                householdID: householdID,
-                memberAlias: alias,
-                monthlyTotal: totalNumber.decimalValue,
-                topCategory: topCategory,
-                updatedAt: updatedAt
-            )
-        }
+        throw Unavailable.notConfigured
     }
 }
-
