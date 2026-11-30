@@ -177,7 +177,7 @@ This is **manual two-way encrypted file synchronization**, not automatic iCloud/
 
 | Platform | Navigation |
 |---|---|
-| iPhone | Insights > Tools > Sources, sync & backups |
+| iPhone | More > Sources, sync & backups (also Insights > Tools) |
 | Native Mac | Sidebar > Sync & backups |
 | Browser | Expenses > Encrypted sync |
 
@@ -195,7 +195,7 @@ Use a sync file for both directions; an ordinary transaction backup is a differe
 
 ## 8. Backups and privacy
 
-On native iPhone: Insights > Tools > Sources, sync & backups > Transaction backup. On native Mac: Sync & backups > Transaction backup.
+On native iPhone: More > Sources, sync & backups > Transaction backup. On native Mac: Sync & backups > Transaction backup.
 
 1. Enter a strong passphrase (at least 12 characters).
 2. Create encrypted backup > Share encrypted backup > save to a location outside the app.

@@ -15,13 +15,13 @@ struct ContentView: View {
         TabView(selection: $appState.activeTab) {
             DashboardView()
                 .tabItem {
-                    Label("Dashboard", systemImage: "chart.pie.fill")
+                    Label("Home", systemImage: "chart.pie")
                 }
                 .tag(0)
 
             TransactionsView()
                 .tabItem {
-                    Label("Orders", systemImage: "list.bullet.rectangle.fill")
+                    Label("Expenses", systemImage: "list.bullet.rectangle")
                 }
                 .tag(1)
 
@@ -38,24 +38,56 @@ struct ContentView: View {
 
                 .tag(3)
 
-            MarketPulseView()
-                .tabItem {
-                    Label("Markets", systemImage: "chart.line.uptrend.xyaxis")
-                }
+            mobileMore
+                .tabItem { Label("More", systemImage: "ellipsis.circle") }
                 .tag(4)
-
-            CoachView()
-                .tabItem {
-                    Label("Coach", systemImage: "message.fill")
-                }
-                .tag(5)
-
-            PayView()
-                .tabItem {
-                    Label("Pay", systemImage: "qrcode")
-                }
-                .tag(6)
         }
+        .toolbarBackground(MoneyLensTheme.background, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
+    }
+
+    private var mobileMore: some View {
+        NavigationStack {
+            MoneyLensScreen {
+                VStack(alignment: .leading, spacing: 16) {
+                    MoneyLensCard {
+                        VStack(alignment: .leading, spacing: 0) {
+                            MoneyLensSectionLabel(title: "Money tools").padding(.bottom, 8)
+                            moreLink("Markets", "chart.line.uptrend.xyaxis") { MarketPulseView() }
+                            Divider()
+                            moreLink("Spending coach", "message") { CoachView() }
+                            Divider()
+                            moreLink("Pay & payment review", "qrcode") { PayView() }
+                            Divider()
+                            moreLink("Portfolio", "briefcase") { PortfolioView() }
+                            Divider()
+                            moreLink("Bills", "calendar") { BillsCockpitView() }
+                        }
+                    }
+                    MoneyLensCard {
+                        VStack(alignment: .leading, spacing: 0) {
+                            MoneyLensSectionLabel(title: "Device & data").padding(.bottom, 8)
+                            moreLink("Sources, sync & backups", "arrow.triangle.2.circlepath") { SourcesView() }
+                            Divider()
+                            moreLink("Security", "shield") { SecurityCenterView() }
+                        }
+                    }
+                }
+            }.navigationTitle("More")
+        }
+    }
+
+    private func moreLink<Destination: View>(_ title: String, _ symbol: String, @ViewBuilder destination: () -> Destination) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).frame(width: 26).foregroundStyle(MoneyLensTheme.teal)
+                Text(title).font(.body).foregroundStyle(MoneyLensTheme.text)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
+            }.frame(minHeight: 50).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     #if targetEnvironment(macCatalyst)

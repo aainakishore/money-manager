@@ -25,11 +25,7 @@ struct ImportView: View {
     var body: some View {
         NavigationStack {
             MoneyLensScreen {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Import order")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(MoneyLensTheme.text)
-
+                VStack(alignment: .leading, spacing: 16) {
                     if importedViaURL {
                         SMSSourceBanner()
                     }
@@ -44,12 +40,12 @@ struct ImportView: View {
                             .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
                     #else
-                    inputCard
+                    if parsedTransaction == nil { inputCard }
                     reviewPanel
                     #endif
 
                     Text(statusMessage)
-                        .font(.system(size: 11))
+                        .font(.subheadline)
                         .foregroundStyle(MoneyLensTheme.mutedText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -184,71 +180,45 @@ struct ImportView: View {
 
     private var inputCard: some View {
         MoneyLensCard {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Paste order text from Amazon, Swiggy, Blinkit...")
-                    .font(.system(size: 11))
-                    .foregroundStyle(MoneyLensTheme.mutedText)
-
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Add an expense").font(.headline)
+                Text("Choose a receipt or enter the details yourself. Review every amount before saving.")
+                    .font(.subheadline).foregroundStyle(MoneyLensTheme.mutedText)
+                VStack(spacing: 10) {
+                    Button { beginManualExpense() } label: {
+                        Label("Manual expense", systemImage: "plus").frame(maxWidth: .infinity)
+                    }.buttonStyle(PrimaryMoneyLensButtonStyle())
+                    Button { showPDFPicker = true } label: {
+                        Label("Choose PDF or image", systemImage: "doc").frame(maxWidth: .infinity)
+                    }.buttonStyle(SecondaryMoneyLensButtonStyle())
+                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                        Label(isReadingImage ? "Reading receipt…" : "Choose from Photos", systemImage: "photo")
+                            .frame(maxWidth: .infinity)
+                    }.buttonStyle(SecondaryMoneyLensButtonStyle())
+                }.disabled(isReadingImage || parsedTransaction != nil)
+                Divider()
+                Text("Or paste receipt text").font(.subheadline.weight(.medium))
                 TextEditor(text: $receiptText)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.body)
                     .foregroundStyle(MoneyLensTheme.text)
                     .scrollContentBackground(.hidden)
-                    .frame(minHeight: 130)
+                    .frame(minHeight: 120, maxHeight: 180)
                     .padding(8)
-                    .background(Color.white.opacity(0.04))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-
-                HStack(spacing: 8) {
-                    Button {
-                        beginManualExpense()
-                    } label: {
-                        Label("Manual expense", systemImage: "plus")
-                    }
-                    .buttonStyle(SecondaryMoneyLensButtonStyle())
-                    .disabled(isReadingImage || parsedTransaction != nil)
-                    Button { showPDFPicker = true } label: {
-                        Label("Choose file", systemImage: "doc")
-                    }
-                    .buttonStyle(SecondaryMoneyLensButtonStyle())
-                    .disabled(isReadingImage || parsedTransaction != nil)
-                }
-                HStack(spacing: 8) {
-                    Button {
-                        importedViaURL = false
-                        parseCurrentText(source: .manual)
-                    } label: {
-                        Label("Parse text", systemImage: "wand.and.stars")
-                            .font(.system(size: 12, weight: .semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(PrimaryMoneyLensButtonStyle())
-                    .disabled(isReadingImage || parsedTransaction != nil)
-
-                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                        Image(systemName: isReadingImage ? "hourglass" : "text.viewfinder")
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(width: 38, height: 32)
-                    }
-                    .buttonStyle(SecondaryMoneyLensButtonStyle())
-                    .disabled(isReadingImage || parsedTransaction != nil)
-
-                    Button {
-                        importedViaURL = false
-                        receiptText = ImportSamples.blinkitText
-                        parsedTransaction = nil
-                        statusMessage = "Sample order restored."
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 14, weight: .semibold))
-                            .frame(width: 38, height: 32)
-                    }
-                    .buttonStyle(SecondaryMoneyLensButtonStyle())
-                    .disabled(isReadingImage || parsedTransaction != nil)
-                }
+                    .background(MoneyLensTheme.background, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(MoneyLensTheme.border, lineWidth: 1))
+                Button {
+                    importedViaURL = false
+                    parseCurrentText(source: .manual)
+                } label: {
+                    Label("Parse text", systemImage: "text.viewfinder").frame(maxWidth: .infinity)
+                }.buttonStyle(SecondaryMoneyLensButtonStyle())
+                    .disabled(isReadingImage || parsedTransaction != nil || receiptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Load example receipt") {
+                    importedViaURL = false
+                    receiptText = ImportSamples.blinkitText
+                    parsedTransaction = nil
+                    statusMessage = "Sample receipt loaded. Do not save it as a real expense."
+                }.font(.caption).disabled(isReadingImage || parsedTransaction != nil)
             }
         }
     }
@@ -646,19 +616,24 @@ struct CategoryReviewSheet: View {
 // MARK: - Button styles
 
 struct PrimaryMoneyLensButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .padding(.vertical, 8)
+            .font(.body.weight(.semibold))
+            .padding(.horizontal, 12)
+            .frame(minHeight: 46)
             .foregroundStyle(MoneyLensTheme.background)
-            .background(MoneyLensTheme.teal.opacity(configuration.isPressed ? 0.82 : 1))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .background(MoneyLensTheme.teal.opacity(enabled ? (configuration.isPressed ? 0.82 : 1) : 0.35))
+            .clipShape(RoundedRectangle(cornerRadius: 11))
     }
 }
 
 struct SecondaryMoneyLensButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .padding(.vertical, 7)
+            .font(.body.weight(.medium))
+            .padding(.horizontal, 12)
+            .frame(minHeight: 46)
             .foregroundStyle(MoneyLensTheme.text)
             .background(Color.white.opacity(configuration.isPressed ? 0.14 : 0.08))
             .overlay(

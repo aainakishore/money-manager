@@ -24,10 +24,7 @@ struct InsightsView: View {
     var body: some View {
         NavigationStack {
             MoneyLensScreen {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Insights")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(MoneyLensTheme.text)
+                VStack(alignment: .leading, spacing: 16) {
 
                     ProductHistoryCard(histories: store.analyzer.productHistories(for: store.transactions))
                     IndiaSubcategoryCard(rows: store.analyzer.subcategoryBreakdown(for: store.transactions, containing: store.selectedMonth))

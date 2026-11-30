@@ -76,11 +76,16 @@ struct ExpenseEditor: View {
         MoneyLensCard {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Expense details").font(.headline)
-                TextField("Merchant (required)", text: $draft.merchant).textFieldStyle(.roundedBorder)
-                DatePicker("Purchase date", selection: $draft.date, displayedComponents: .date)
+                Text("Merchant").font(.subheadline.weight(.medium)).foregroundStyle(MoneyLensTheme.mutedText)
+                TextField("Merchant name", text: $draft.merchant).moneyLensField()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Purchase date").font(.subheadline.weight(.medium)).foregroundStyle(MoneyLensTheme.mutedText)
+                    DatePicker("Purchase date", selection: $draft.date, displayedComponents: .date)
+                        .labelsHidden().datePickerStyle(.compact)
+                }
                 Toggle("Purchase date is correct", isOn: $confirmedDate)
                 Text("Actual amount paid (₹)").font(.subheadline)
-                TextField("Amount", value: $draft.amount, format: .number).keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                TextField("Amount", value: $draft.amount, format: .number).keyboardType(.decimalPad).moneyLensField()
                 IndiaCategorySelector(category: $draft.category, subcategory: $draft.subcategory)
                 if let evidence = draft.receipt {
                     DisclosureGroup("Extracted receipt evidence") {
@@ -101,26 +106,28 @@ struct ExpenseEditor: View {
                 Text("Include pack size in the name, e.g. Persimmon 500 g. Quantity is pack count. Enter the total paid for the entire line.").font(.caption).foregroundStyle(.secondary)
                 ForEach($draft.items) { $item in
                     VStack(alignment: .leading, spacing: 8) {
-                        TextField("Product name", text: $item.name).textFieldStyle(.roundedBorder)
+                        TextField("Product name", text: $item.name).moneyLensField()
                         Stepper("Quantity: \(item.quantity)", value: $item.quantity, in: 1...10000)
                         Text("Line total (₹)").font(.caption)
                         TextField("Line total", value: Binding<Decimal>(
                             get: { item.total },
                             set: { item.unitPrice = $0 / Decimal(max(1, item.quantity)) }
                         ), format: .number)
-                        .keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                        .keyboardType(.decimalPad).moneyLensField()
                         IndiaCategorySelector(category: $item.category, subcategory: $item.subcategory)
-                        TextField("Comparison name (optional, no pack size)", text: Binding(
+                        Text("Comparison name (optional)").font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
+                        TextField("Canonical product name", text: Binding(
                             get: { item.productAlias ?? "" },
                             set: { item.productAlias = $0.isEmpty ? nil : $0 }
-                        )).textFieldStyle(.roundedBorder)
+                        )).moneyLensField()
                         Text("Use the same comparison name for equivalent products across stores. Pack sizes remain separate.").font(.caption).foregroundStyle(.secondary)
                         Button("Remove item", role: .destructive) {
                             let id = item.id
                             draft.items.removeAll { $0.id == id }
                         }
                     }
-                    Divider()
+                    .padding(12)
+                    .background(MoneyLensTheme.background, in: RoundedRectangle(cornerRadius: 12))
                 }
                 Button {
                     draft.items.append(LineItem(name: "", quantity: 1, unitPrice: 0, category: draft.category))
@@ -185,14 +192,17 @@ private struct IndiaCategorySelector: View {
             creationError = ""
             showPicker = true
         } label: {
-            HStack {
+            HStack(spacing: 10) {
+                Image(systemName: category.symbolName).foregroundStyle(category.tint).frame(width: 26)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(category.title).font(.subheadline).fontWeight(.medium)
                     Text(subcategory ?? "Choose subcategory").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Image(systemName: "chevron.right")
-            }
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
+            }.padding(12).frame(minHeight: 50)
+                .background(MoneyLensTheme.background, in: RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
         }.buttonStyle(.plain)
         .sheet(isPresented: $showPicker) {
             NavigationStack {
