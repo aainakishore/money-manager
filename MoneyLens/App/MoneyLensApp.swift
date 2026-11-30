@@ -33,6 +33,11 @@ struct MoneyLensApp: App {
             .tint(MoneyLensTheme.teal)
             .onOpenURL { url in handleIncomingURL(url) }
             .task {
+                #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("--moneylens-ci-storage-smoke") {
+                    runStorageSmoke()
+                }
+                #endif
                 await lockManager.unlock()
             }
             .onChange(of: scenePhase) { _, phase in
@@ -74,6 +79,27 @@ struct MoneyLensApp: App {
         }
         #endif
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    /// Runs only in a debug simulator explicitly launched by CI. Never runs on physical devices.
+    @MainActor
+    private func runStorageSmoke() {
+        let marker = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ci-storage-smoke.txt")
+        guard !FileManager.default.fileExists(atPath: marker.path) else { return }
+        func finish(_ result: String) { try? Data(result.utf8).write(to: marker, options: .atomic) }
+        guard store.transactions.isEmpty else { finish("FAIL: expected fresh simulator store"); return }
+        let tx = SpendTransaction(date: Date(), merchant: "CI test merchant", sourceApp: "Manual", amount: 500,
+                                  category: .shopping, source: .manual, items: [], subcategory: "Gifts & novelty")
+        guard store.saveReviewedExpense(tx) else { finish("FAIL save: " + (store.transactionWriteError ?? "unknown")); return }
+        let reloaded = SpendingStore()
+        guard let saved = reloaded.transaction(for: tx.id), saved.amount == 500,
+              saved.items.isEmpty, saved.subcategory == "Gifts & novelty" else { finish("FAIL reload"); return }
+        guard reloaded.deleteReviewedExpense(id: tx.id) else { finish("FAIL delete: " + (reloaded.transactionWriteError ?? "unknown")); return }
+        guard SpendingStore().transactions.isEmpty else { finish("FAIL deletion reload"); return }
+        finish("PASS")
+    }
+    #endif
 
     private func handleIncomingURL(_ url: URL) {
         guard url.scheme?.lowercased() == "moneylens",

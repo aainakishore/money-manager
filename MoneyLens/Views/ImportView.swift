@@ -301,7 +301,7 @@ struct ImportView: View {
 
     private func commitSave(_ transaction: SpendTransaction) {
         guard store.saveReviewedExpense(transaction) else {
-            statusMessage = "Could not save. Existing records were preserved; check available device storage."
+            statusMessage = "Could not save: \(store.transactionWriteError ?? "Unknown persistence error.") Your existing records and draft were preserved."
             return
         }
         parsedTransaction = nil

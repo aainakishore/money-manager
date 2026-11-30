@@ -255,6 +255,10 @@ xcrun simctl openurl booted 'moneylens://import?text=Rs.612%20debited%20to%20Swi
 
 The [PR 8 native CI run](https://github.com/aainakishore/money-manager/actions/runs/46304483593) passed both native build jobs after the conditional SwiftUI correction. The [web regression run](https://github.com/aainakishore/money-manager/actions/runs/46304483676) also passed. Check the latest Actions runs after new commits. Native CI also installs and launches MoneyLens in an iPhone simulator and checks that it survives startup. This smoke check does not replace physical-device testing.
 
+### Expense save errors
+
+An expense may be saved without individual line items. If saving fails, the Import screen now shows the specific persistence error instead of assuming device storage is full. Keep the same signing team and bundle identifier; the Keychain encryption key is not reset or deleted by updates. If an existing encrypted file cannot be opened, writes are blocked to protect it. Do not uninstall or clear app data. The simulator smoke test also saves an unitemized ₹500 expense, reloads it from encrypted storage, deletes it and verifies the deletion persists.
+
 ## 10. Before relying on it for your finances
 
 - [ ] Install/update iPhone with the existing signing identity and verify old records.

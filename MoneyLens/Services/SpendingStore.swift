@@ -578,7 +578,7 @@ final class SpendingStore: ObservableObject {
 
     /// Write the whole next snapshot atomically before publishing changes.
     private func persistLedger(_ ledger: SyncLedger) throws {
-        guard !transactionStorageBlocked else { throw PortableBackup.Failure.storage }
+        guard !transactionStorageBlocked else { throw TransactionStorageFailure.unreadableExistingFile }
         let encoded = try ledger.encoded()
         // Canonicalize ISO-8601 precision before publishing. The revision must identify
         // the same content in memory, on disk and in an exported file.
@@ -590,6 +590,13 @@ final class SpendingStore: ObservableObject {
         transactions = canonical.transactions
         isApplyingPersistedExpense = false
         transactionWriteError = nil
+    }
+
+    private enum TransactionStorageFailure: LocalizedError {
+        case unreadableExistingFile
+        var errorDescription: String? {
+            "Existing transaction storage could not be opened. It has not been overwritten. Check the original signing identity and encryption key."
+        }
     }
 
     private func persistReviewedExpenses(_ next: [SpendTransaction]) -> Bool {
@@ -628,10 +635,10 @@ final class SpendingStore: ObservableObject {
     func saveReviewedExpense(_ transaction: SpendTransaction, replacing: Bool = false) -> Bool {
         var next = transactions
         if replacing {
-            guard let index = next.firstIndex(where: { $0.id == transaction.id }) else { return false }
+            guard let index = next.firstIndex(where: { $0.id == transaction.id }) else { transactionWriteError = "The expense no longer exists."; return false }
             next[index] = transaction
         } else {
-            guard !next.contains(where: { $0.id == transaction.id }) else { return false }
+            guard !next.contains(where: { $0.id == transaction.id }) else { transactionWriteError = "This expense ID is already saved. Open Expenses to check it."; return false }
             next.append(transaction)
         }
         next.sort { $0.date > $1.date }

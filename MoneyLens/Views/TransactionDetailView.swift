@@ -44,7 +44,7 @@ struct TransactionDetailView: View {
         .alert("Could not write to storage", isPresented: $storageError) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Your existing expense has not been removed or replaced.")
+            Text(store.transactionWriteError ?? "Your existing expense has not been removed or replaced.")
         }
     }
 }
@@ -54,6 +54,7 @@ struct ExpenseEditor: View {
     @State private var draft: SpendTransaction
     @State private var confirmedDate: Bool
     @State private var showMismatch = false
+    @FocusState private var editingField: Bool
     var onSave: (SpendTransaction) -> Void
 
     init(transaction: SpendTransaction, requireDateConfirmation: Bool, onSave: @escaping (SpendTransaction) -> Void) {
@@ -77,7 +78,7 @@ struct ExpenseEditor: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Expense details").font(.headline)
                 Text("Merchant").font(.subheadline.weight(.medium)).foregroundStyle(MoneyLensTheme.mutedText)
-                TextField("Merchant name", text: $draft.merchant).moneyLensField()
+                TextField("Merchant name", text: $draft.merchant).moneyLensField().focused($editingField)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Purchase date").font(.subheadline.weight(.medium)).foregroundStyle(MoneyLensTheme.mutedText)
                     DatePicker("Purchase date", selection: $draft.date, displayedComponents: .date)
@@ -85,7 +86,7 @@ struct ExpenseEditor: View {
                 }
                 Toggle("Purchase date is correct", isOn: $confirmedDate)
                 Text("Actual amount paid (₹)").font(.subheadline)
-                TextField("Amount", value: $draft.amount, format: .number).keyboardType(.decimalPad).moneyLensField()
+                TextField("Amount", value: $draft.amount, format: .number).keyboardType(.decimalPad).moneyLensField().focused($editingField)
                 IndiaCategorySelector(category: $draft.category, subcategory: $draft.subcategory)
                 if let evidence = draft.receipt {
                     DisclosureGroup("Extracted receipt evidence") {
@@ -102,7 +103,7 @@ struct ExpenseEditor: View {
                     Text("Extracted evidence is retained as read from the receipt; the reviewed expense above is authoritative.").font(.caption).foregroundStyle(.secondary)
                 }
                 Divider()
-                Text("Items").font(.headline)
+                Text("Items (optional)").font(.headline)
                 Text("Include pack size in the name, e.g. Persimmon 500 g. Quantity is pack count. Enter the total paid for the entire line.").font(.caption).foregroundStyle(.secondary)
                 ForEach($draft.items) { $item in
                     VStack(alignment: .leading, spacing: 8) {
@@ -132,11 +133,17 @@ struct ExpenseEditor: View {
                 Button {
                     draft.items.append(LineItem(name: "", quantity: 1, unitPrice: 0, category: draft.category))
                 } label: { Label("Add item", systemImage: "plus.circle") }
-                Text("Item subtotal: \(AppFormatters.currency(subtotal))")
-                Text("Difference (fees / discounts / unitemized): \(AppFormatters.currency(draft.amount - subtotal))")
-                    .font(.caption).foregroundStyle(.secondary)
+                if draft.items.isEmpty {
+                    Text("No items added. The full amount will be recorded under the selected category.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Item subtotal: \(AppFormatters.currency(subtotal))")
+                    Text("Difference (fees / discounts / unitemized): \(AppFormatters.currency(draft.amount - subtotal))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if !valid { Text("Confirm merchant, date and positive amounts before saving.").font(.caption).foregroundStyle(.orange) }
                 Button {
+                    editingField = false
                     if !draft.items.isEmpty && absDecimal(draft.amount - subtotal) > Decimal(string: "0.01")! {
                         showMismatch = true
                     } else { save() }
@@ -144,6 +151,12 @@ struct ExpenseEditor: View {
                     Text("Save expense").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(PrimaryMoneyLensButtonStyle()).disabled(!valid)
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { editingField = false; UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
             }
         }
         .alert("Item totals differ from amount paid", isPresented: $showMismatch) {
