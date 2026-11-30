@@ -117,3 +117,10 @@ test("web encryption round trip preserves exact native transaction JSON",async()
  assert.equal(opened.records[0].transactionJSON,raw);
  await assert.rejects(run('(async()=>openSync(await sealSync(validateSyncLedger(syncTestLedger),"sync-test-password"),"wrong-password"))()'));
 });
+
+test("expense screen has collapsible filters, separate totals and accessible tools",()=>{
+ const markup=run("orders()");
+ assert.match(markup,/<details id="orderFilterDetails"/);
+ for(const id of ["orderFrom","orderTo","orderSearch","orderCount","orderTotal","merchantIconsBtn","syncBtn","addCategoryBtn","emptyAddExpense"])assert.equal((markup.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
+ assert.match(markup,/type="search"/);
+});
