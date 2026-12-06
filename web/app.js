@@ -282,7 +282,7 @@ function toWire(tx,old){
    return {id:syncUUID(item.id)?syncID(item.id):prior?.id??uid(),name:item.name,quantity:q,unitPrice:price,category:wireCategory(item.category||tx.category),categoryConfidence:["high","medium","low"].includes(item.confidence)?item.confidence:"medium",...(prior?.sku?{sku:prior.sku}:{}),...(item.subcategory?{subcategory:item.subcategory}:{}),...(item.productAlias?{productAlias:item.productAlias}:{})};
  });
  const receipt=tx.receipt?{adapter:String(tx.receipt.adapter||"Generic"),warnings:Array.isArray(tx.receipt.warnings)?tx.receipt.warnings.map(String):[],...Object.fromEntries(["invoiceNumber","subtotal","fees","discount","tax"].filter(k=>tx.receipt[k]!==null&&tx.receipt[k]!==undefined).map(k=>[k,tx.receipt[k]]))}:undefined;
- return {id:syncID(tx.id),date:old&&wireDate(old.date)===tx.date?old.date:new Date(tx.date+"T12:00:00+05:30").toISOString().replace(".000Z","Z"),merchant:tx.merchant,sourceApp:tx.sourceApp||old?.sourceApp||tx.merchant,amount:tx.amount,currencyCode:"INR",category:wireCategory(tx.category),source,items,confidence:typeof old?.confidence==="number"?old.confidence:0.9,...(tx.paymentApp||old?.paymentApp?{paymentApp:tx.paymentApp||old.paymentApp}:{}),...(receipt?{receipt}:{}),...(tx.subcategory?{subcategory:tx.subcategory}:{})};
+ return {id:syncID(tx.id),...(tx.creditKind ? {creditKind:tx.creditKind} : {}),date:old&&wireDate(old.date)===tx.date?old.date:new Date(tx.date+"T12:00:00+05:30").toISOString().replace(".000Z","Z"),merchant:tx.merchant,sourceApp:tx.sourceApp||old?.sourceApp||tx.merchant,amount:tx.amount,currencyCode:"INR",category:wireCategory(tx.category),source,items,confidence:typeof old?.confidence==="number"?old.confidence:0.9,...(tx.paymentApp||old?.paymentApp?{paymentApp:tx.paymentApp||old.paymentApp}:{}),...(receipt?{receipt}:{}),...(tx.subcategory?{subcategory:tx.subcategory}:{})};
 }
 function fromWire(tx){
  if(!syncUUID(tx.id)||!validMoney(tx.amount)||tx.currencyCode!=="INR"||typeof tx.merchant!=="string"||!tx.merchant.trim()||!Array.isArray(tx.items)||!Number.isFinite(tx.confidence)||typeof tx.sourceApp!=="string"||!["receiptEmail","shareSheet","screenshotOCR","bankFeed","paymentNotification","upiDeepLink","manual"].includes(tx.source))throw Error("Unsupported transaction in sync file");
@@ -292,7 +292,7 @@ function fromWire(tx){
    ids.add(syncID(i.id));return {id:syncID(i.id),name:i.name,quantity:i.quantity,price:i.unitPrice*i.quantity,category:browserCategory(i.category),confidence:i.categoryConfidence,subcategory:i.subcategory,productAlias:i.productAlias};
  });
  if(tx.receipt&&(!Array.isArray(tx.receipt.warnings)||tx.receipt.warnings.some(x=>typeof x!=="string")||typeof tx.receipt.adapter!=="string"))throw Error("Invalid receipt evidence");
- return {id:syncID(tx.id),date:wireDate(tx.date),merchant:tx.merchant,sourceApp:tx.sourceApp,paymentApp:tx.paymentApp,amount:tx.amount,category:browserCategory(tx.category),subcategory:tx.subcategory,source:tx.source,items,receipt:tx.receipt};
+ return {id:syncID(tx.id),...(tx.creditKind ? {creditKind:tx.creditKind} : {}),date:wireDate(tx.date),merchant:tx.merchant,sourceApp:tx.sourceApp,paymentApp:tx.paymentApp,amount:tx.amount,category:browserCategory(tx.category),subcategory:tx.subcategory,source:tx.source,items,receipt:tx.receipt};
 }
 function stableJSON(value){
  if(Array.isArray(value))return "["+value.map(stableJSON).join(",")+"]";
@@ -737,7 +737,7 @@ function parseOrderSummary(text){
 // ─── Duplicate detection ──────────────────────────────────────────────────────
 function findDuplicate(candidate) {
   return state.transactions.find(tx =>
-      tx.merchant === candidate.merchant &&
+      tx.creditKind === candidate.creditKind && tx.merchant === candidate.merchant &&
       Math.round(tx.amount*100) === Math.round(candidate.amount*100) &&
       tx.date === candidate.date
   );
@@ -747,7 +747,7 @@ function findDuplicate(candidate) {
 function totalsByCategory(){
  const totals=new Map();
  const add=(cat,n)=>totals.set(cat,(totals.get(cat)||0)+n);
- for(const tx of state.transactions){
+ for(const tx of spendingRows()){
    const paid=Math.round(Number(tx.amount)*100);if(!Number.isFinite(paid)||paid<0)continue;
    const items=(tx.items||[]).filter(i=>Number(i.price)>0&&Number.isFinite(Number(i.price)));
    const sum=items.reduce((n,i)=>n+Math.round(Number(i.price)*100),0);
@@ -758,7 +758,7 @@ function totalsByCategory(){
  return [...totals].map(([id,value])=>{const meta=categoryMeta(id);return {id,name:meta.name,value:value/100,emoji:meta.emoji,color:meta.color};}).sort((a,b)=>b.value-a.value);
 }
 
-function totalsBySubcategory(transactions=state.transactions){
+function totalsBySubcategory(transactions=spendingRows()){
  const totals=new Map(),add=(cat,sub,n)=>{const key=JSON.stringify([cat,sub||"Unspecified"]);totals.set(key,(totals.get(key)||0)+n);};
  for(const tx of transactions){
   const paid=Math.round(Number(tx.amount)*100);if(!Number.isFinite(paid)||paid<0)continue;
@@ -775,7 +775,7 @@ function subcategoryReport(){
 }
 function totalsByMerchant() {
   const totals = new Map();
-  for (const tx of state.transactions) totals.set(tx.merchant, (totals.get(tx.merchant) ?? 0) + tx.amount);
+  for (const tx of spendingRows()) totals.set(tx.merchant, (totals.get(tx.merchant) ?? 0) + tx.amount);
   return [...totals.entries()]
       .map(([name, value]) => ({ name, value, color: colorForMerchant(name) }))
       .sort((a, b) => b.value - a.value)
@@ -811,9 +811,9 @@ function transactionRow(tx, showDelete = false) {
       <div class="tx-icon" style="background:${color}22;color:${color};font-size:17px;line-height:1">${merchantIconMarkup(tx.merchant,emoji)}</div>
       <div class="tx-meta">
         <strong>${esc(tx.merchant||"Unconfirmed merchant")}</strong>
-        <span class="tx-category">${esc(tx.subcategory||meta.name)}</span><span class="tx-date">${esc(tx.date||"Date needs confirmation")} · ${(tx.items || []).length} items</span>
+        <span class="tx-category">${esc(tx.creditKind||tx.subcategory||meta.name)}</span><span class="tx-date">${esc(tx.date||"Date needs confirmation")} · ${(tx.items || []).length} items</span>
       </div>
-      <div class="tx-amount">${fmt(tx.amount)}</div>
+      <div class="tx-amount">${tx.creditKind ? "+" : "−"}${fmt(tx.amount)}</div>
       ${showDelete ? `<button data-delete="${esc(tx.id)}" aria-label="Delete expense" class="tx-delete">✕</button>` : ""}
     </div>`;
 }
@@ -1127,19 +1127,90 @@ function showAddCategoryModal() {
 }
 
 // ─── Dashboard ────────────────────────────────────────────────────────────────
+function spendingRows() { return state.transactions.filter(tx => !tx.creditKind); }
+
+function creditEditor(tx, mode) {
+  const kinds = ["Salary", "Refund", "Other credit"];
+  return `<form class="expense-editor" data-expense-mode="${mode}" data-expense-id="${esc(tx.id)}">
+    <div class="expense-fields"><label>Credit type<select data-credit>${kinds.map(k => `<option ${k===tx.creditKind?"selected":""}>${k}</option>`).join("")}</select></label>
+    <label>Received from<input data-merchant required value="${esc(tx.merchant)}"></label>
+    <label>Date received<input data-date type="date" required value="${esc(tx.date)}"></label>
+    <label>Amount received ₹<input data-amount type="number" min=".01" step=".01" required value="${esc(tx.amount||"")}"></label></div>
+    <button class="primary">Save credit</button></form>`;
+}
+
+function openHousehold(root) {
+  const key = "moneylens.household.v1";
+  const person = name => ({name, income:0, sleep:56, work:0, care:0, study:0});
+  let plan = {people:[person("Partner A"),person("Partner B")], costs:["Home and groceries","Help at home","Travel fund","Learning fund","Health and care"].map(name=>({name,amount:0})),
+    duties:[{name:"Meals and groceries",owner:"Together"}], custom:false, percent:50, stage:"", review:"", agreement:""};
+  try { const saved=localStorage.getItem(key); if(saved) plan=JSON.parse(saved); }
+  catch { root.textContent="Could not open the saved household plan."; return; }
+  function field(label,path,value,type="text",attrs="") {
+    return `<label>${esc(label)}<input data-path="${path}" type="${type}" value="${esc(value)}" ${attrs}></label>`;
+  }
+  function draw() {
+    root.innerHTML=`<h1>Household plan</h1><form class="expense-editor" id="householdForm">
+      ${plan.people.map((p,i)=>`<section class="card expense-fields"><h2>Partner ${i?"B":"A"}</h2>
+        ${field("Name",`people.${i}.name`,p.name,"text","required")}
+        ${field("Monthly take-home ₹",`people.${i}.income`,p.income,"number",'min="0" step=".01" required')}
+        <details><summary>Time in a typical week</summary>${Object.entries({sleep:"Sleep",work:"Work and commute",care:"Home and care",study:"Protected learning"}).map(([k,label])=>field(label+" (hours)",`people.${i}.${k}`,p[k],"number",'min="0" max="168" step=".5" required')).join("")}<p data-time="${i}"></p></details></section>`).join("")}
+      <section class="card expense-fields"><h2>Shared monthly budget</h2>${plan.costs.map((c,i)=>field("Expense or savings goal",`costs.${i}.name`,c.name)+field("Monthly amount ₹",`costs.${i}.amount`,c.amount,"number",'min="0" step=".01" required')+`<button class="secondary" type="button" data-remove="costs" data-index="${i}">Remove budget line</button>`).join("")}
+      <button type="button" class="secondary" data-add="costs">Add budget line</button></section>
+      <section class="card expense-fields"><h2>Contributions</h2><label>Split<select data-path="custom"><option value="" ${!plan.custom?"selected":""}>Proportional to income</option><option value="custom" ${plan.custom?"selected":""}>Choose our own</option></select></label>
+      <div data-custom>${field("Partner A’s share (%)","percent",plan.percent,"number",'min="0" max="100" step=".1" required')}</div><div data-shares></div></section>
+      <section class="card expense-fields"><h2>Responsibilities</h2>${plan.duties.map((d,i)=>field("Responsibility",`duties.${i}.name`,d.name)+`<label>Owns planning and follow-up<select data-path="duties.${i}.owner">${["Together","A","B","Discuss together"].map((v,j)=>`<option value="${v}" ${v===d.owner?"selected":""}>${esc([v,plan.people[0].name,plan.people[1].name,v][j])}</option>`).join("")}</select></label><button type="button" class="secondary" data-remove="duties" data-index="${i}">Remove responsibility</button>`).join("")}
+      <button type="button" class="secondary" data-add="duties">Add responsibility</button></section>
+      <section class="card expense-fields"><h2>Next check-in</h2>${field("Life stage or upcoming change","stage",plan.stage)}${field("Support, rotation or changes to discuss","agreement",plan.agreement)}${field("Revisit together","review",plan.review,"date")}</section>
+      <p>Saved in this web app on this device. Planning a contribution does not move money.</p><button class="primary">Save household plan</button><p role="status" data-status></p></form>`;
+    refresh();
+  }
+  function refresh() {
+    const total=plan.costs.reduce((n,c)=>n+Math.round(c.amount*100),0);
+    const [a,b]=plan.people, income=a.income+b.income;
+    const first=plan.custom?Math.round(total*plan.percent/100):income?Math.round(total*a.income/income):0;
+    root.querySelector("[data-custom]").hidden=!plan.custom;
+    root.querySelector('[data-path="percent"]').disabled=!plan.custom;
+    root.querySelectorAll('select[data-path$=".owner"]').forEach(select=>{
+      select.options[1].textContent=a.name||"Partner A";
+      select.options[2].textContent=b.name||"Partner B";
+    });
+    root.querySelector("[data-shares]").innerHTML=`<p>Monthly budget <strong>${fmt(total/100)}</strong> · Annual allocation ${fmt(total*12/100)}</p>`+
+      (income||plan.custom||!total ? plan.people.map((p,i)=>{const share=(i?total-first:first)/100;return `<p><strong>${esc(p.name)}</strong> contributes ${fmt(share)} · remaining ${fmt(p.income-share)}</p>`;}).join("")+"<p>If one partner pays everything upfront, the other reimburses their own share.</p>" : "<p>Enter take-home income or choose a custom split.</p>");
+    plan.people.forEach((p,i)=>{const free=168-p.sleep-p.work-p.care-p.study;root.querySelector('[data-time="'+i+'"]').textContent=free>=0?free+" unallocated hours per week":"Estimates exceed a week by "+(-free)+" hours.";});
+  }
+  draw();
+  root.oninput=e=>{
+    const el=e.target;if(!el.dataset.path)return;
+    const parts=el.dataset.path.split("."), prop=parts.pop(), target=parts.reduce((o,k)=>o[k],plan);
+    target[prop]=prop==="custom"?!!el.value:el.type==="number"?Number(el.value):el.value;
+    root.querySelector("[data-status]").textContent="Unsaved changes"; refresh();
+  };
+  root.onclick=e=>{
+    const {add,remove,index}=e.target.dataset;
+    if(add)plan[add].push(add==="costs"?{name:"",amount:0}:{name:"",owner:"Together"});
+    else if(remove)plan[remove].splice(Number(index),1);else return;
+    draw(); root.querySelector("[data-status]").textContent="Unsaved changes";
+  };
+  root.onsubmit=e=>{e.preventDefault();try{localStorage.setItem(key,JSON.stringify(plan));draw();root.querySelector("[data-status]").textContent="Household plan saved.";}
+    catch{root.querySelector("[data-status]").textContent="Could not save. Your edits are still here."; }};
+}
+
 function dashboard() {
-  const total      = state.transactions.reduce((s, tx) => s + tx.amount, 0);
+
+  const total      = spendingRows().reduce((s, tx) => s + tx.amount, 0);
   const categories = totalsByCategory();
   const merchants  = totalsByMerchant();
   const maxM       = Math.max(...merchants.map(m => m.value), 1);
-  const ordersCount = state.transactions.length;
+  const ordersCount = spendingRows().length;
 
   return `
     <div class="eyebrow">All-time spending</div>
     <div class="hero-row"><div class="total">${fmt(total)}</div><div class="pill">${ordersCount} orders</div></div>
+    <button class="secondary" data-tab="household">Household plan</button>
     <div class="metrics">
       <div class="metric"><strong>${ordersCount}</strong><span>Orders</span></div>
-      <div class="metric"><strong>${new Set(state.transactions.map(tx => tx.merchant)).size}</strong><span>Merchants</span></div>
+      <div class="metric"><strong>${new Set(spendingRows().map(tx => tx.merchant)).size}</strong><span>Merchants</span></div>
       <div class="metric"><strong>${fmt(total / Math.max(ordersCount, 1))}</strong><span>Avg order</span></div>
     </div>
     <section class="card">
@@ -1167,7 +1238,7 @@ function dashboard() {
         </div>`).join("")}
     </section>
     <section class="card">
-      <div class="section-label">Recent orders</div>
+      <div class="section-label">Recent transactions</div>
       ${state.transactions.slice(0, 3).map(tx => transactionRow(tx)).join("")}
     </section>`;
 }
@@ -1178,22 +1249,22 @@ function expenseMatches(tx, filters={}){
  if(category&&tx.category!==category&&!(tx.items||[]).some(i=>i.category===category))return false;
  if((from||to)&&! /^\d{4}-\d{2}-\d{2}$/.test(tx.date||""))return false;
  if(from&&tx.date<from||to&&tx.date>to)return false;
- const hay=[tx.merchant,tx.category,categoryMeta(tx.category).name,tx.subcategory,tx.receipt?.invoiceNumber,...(tx.items||[]).flatMap(i=>[i.name,i.productAlias,i.category,categoryMeta(i.category).name,i.subcategory])].join(" ").toLowerCase();
+ const hay=[tx.creditKind,tx.merchant,tx.category,categoryMeta(tx.category).name,tx.subcategory,tx.receipt?.invoiceNumber,...(tx.items||[]).flatMap(i=>[i.name,i.productAlias,i.category,categoryMeta(i.category).name,i.subcategory])].join(" ").toLowerCase();
  return search.toLowerCase().trim().split(/\s+/).every(t=>hay.includes(t));
 }
 function orders(){
- return '<div class="expenses-heading"><h1 class="screen-title">Expenses</h1><p class="page-subtitle">Your purchases and payment history</p></div>'+
- '<div class="expense-toolbar"><button class="primary" id="manualOrder">+ Add expense</button><details class="expense-tools"><summary>Tools <span aria-hidden="true">⌄</span></summary><div class="expense-tool-menu"><button class="secondary" id="merchantIconsBtn">Merchant icons</button><button class="secondary" id="syncBtn">Encrypted sync</button><button class="secondary" id="addCategoryBtn">Create custom category</button></div></details></div>'+
+ return '<div class="expenses-heading"><h1 class="screen-title">History</h1><p class="page-subtitle">Your debits and credits</p></div>'+
+ '<div class="expense-toolbar"><button class="primary" id="manualOrder">+ Expense</button><button class="secondary" id="manualCredit">+ Credit</button><details class="expense-tools"><summary>Tools <span aria-hidden="true">⌄</span></summary><div class="expense-tool-menu"><button class="secondary" id="merchantIconsBtn">Merchant icons</button><button class="secondary" id="syncBtn">Encrypted sync</button><button class="secondary" id="addCategoryBtn">Create custom category</button></div></details></div>'+
  '<section class="card order-filters"><label class="order-search-label">Search expenses<input id="orderSearch" type="search" placeholder="Merchant, item or invoice" autocomplete="off"></label>'+
  '<details id="orderFilterDetails" class="filter-details"><summary>Filters &amp; sorting <span id="orderFilterCount" class="filter-count" hidden></span></summary>'+
  '<div class="filter-grid"><label class="filter-category">Category<select id="orderCategory"><option value="">All categories</option>'+categoryOptions("")+'</select></label>'+
  '<label class="filter-date">From<input id="orderFrom" type="date"></label><label class="filter-date">To<input id="orderTo" type="date"></label>'+
  '<label class="filter-sort">Sort by<select id="orderSort"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="high">Highest amount</option><option value="low">Lowest amount</option></select></label>'+
  '<button class="secondary filter-clear" id="clearOrderFilters">Clear filters</button></div></details></section>'+
- '<section class="order-summary" id="orderSummary" role="status"><div><span class="summary-label">Matching expenses</span><strong id="orderCount">0 expenses</strong></div><div class="summary-total"><span class="summary-label">Recorded total</span><strong id="orderTotal">'+fmt(0)+'</strong></div></section>'+
+ '<section class="order-summary" id="orderSummary" role="status"><div><span class="summary-label">Matching transactions</span><strong id="orderCount">0 expenses</strong></div><div class="summary-total"><span class="summary-label">Debits</span><strong id="orderTotal">'+fmt(0)+'</strong><span class="summary-label">Credits</span><strong id="creditTotal"></strong></div></section>'+
  '<section class="card order-results" id="orderResults">'+
  [...state.transactions].sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(tx=>'<div class="order-entry" data-tx-id="'+esc(tx.id)+'">'+transactionRow(tx,true)+'<div id="edit-'+esc(tx.id)+'" hidden></div></div>').join("")+
- '<div id="noOrderResults" class="expense-empty" hidden><span class="empty-symbol" aria-hidden="true">＋</span><h2 id="emptyTitle">No expenses yet</h2><p id="emptyDescription">Add your first purchase or import a receipt to get started.</p><button class="secondary" id="emptyAddExpense">Add first expense</button></div></section>';
+ '<div id="noOrderResults" class="expense-empty" hidden><span class="empty-symbol" aria-hidden="true">＋</span><h2 id="emptyTitle">No transactions yet</h2><p id="emptyDescription">Add your first purchase or import a receipt to get started.</p><button class="secondary" id="emptyAddExpense">Add first expense</button></div></section>';
 }
 function filterOrders(){
  const value=id=>document.getElementById(id)?.value||"";
@@ -1201,15 +1272,16 @@ function filterOrders(){
  if(!root)return;
  const rows=[...root.querySelectorAll(".order-entry")],byId=new Map(state.transactions.map(t=>[t.id,t]));
  rows.sort((a,b)=>{const x=byId.get(a.dataset.txId),y=byId.get(b.dataset.txId);return sort==="high"?y.amount-x.amount:sort==="low"?x.amount-y.amount:sort==="oldest"?(x.date||"").localeCompare(y.date||""):(y.date||"").localeCompare(x.date||"");});
- let count=0,total=0;
- for(const row of rows){const tx=byId.get(row.dataset.txId);row.hidden=!expenseMatches(tx,filters);if(!row.hidden){count++;total+=Number(tx.amount);}root.appendChild(row);}
- document.getElementById("orderCount").textContent=count+(count===1?" expense":" expenses");
+ let count=0,total=0,credits=0;
+ for(const row of rows){const tx=byId.get(row.dataset.txId);row.hidden=!expenseMatches(tx,filters);if(!row.hidden){count++;if(tx.creditKind) credits+=Number(tx.amount); else total+=Number(tx.amount);}root.appendChild(row);}
+ document.getElementById("orderCount").textContent=count+(count===1?" transaction":" transactions");
  document.getElementById("orderTotal").textContent=fmt(total);
+ document.getElementById("creditTotal").textContent=fmt(credits);
  const activeCount=Number(!!filters.category)+Number(!!filters.from)+Number(!!filters.to)+Number(sort!=="newest");
  const indicator=document.getElementById("orderFilterCount");indicator.textContent=activeCount;indicator.hidden=!activeCount;
  const empty=document.getElementById("noOrderResults"),first=state.transactions.length===0;
  empty.hidden=count!==0;
- document.getElementById("emptyTitle").textContent=first?"No expenses yet":"No matching expenses";
+ document.getElementById("emptyTitle").textContent=first?"No transactions yet":"No matching transactions";
  document.getElementById("emptyDescription").textContent=first?"Add your first purchase or import a receipt to get started.":"Try another search or clear your filters.";
  document.getElementById("emptyAddExpense").hidden=!first;
  root.appendChild(empty);
@@ -1266,7 +1338,7 @@ function importScreen() {
 }
 
 // ─── Parsed card ──────────────────────────────────────────────────────────────
-function parsedCard(parsed) {return '<section class="card"><h2>Review expense</h2>'+expenseEditor(parsed,"import")+'</section>';}
+function parsedCard(parsed) {return '<section class="card"><h2>Review '+(parsed.creditKind?'credit':'expense')+'</h2>'+expenseEditor(parsed,"import")+'</section>';}
 function subcategoryOptions(category,selected){
  const subs=categoryMeta(category).subs||[];
  const values=selected&&!subs.includes(selected)?[selected,...subs]:subs;
@@ -1304,11 +1376,13 @@ function receiptEvidence(tx){
  return '<div class="receipt-evidence"><p class="eyebrow">Extracted evidence · '+esc(r.adapter)+(r.invoiceNumber?' · '+esc(r.invoiceNumber):'')+'</p>'+numbers.map(([k,v])=>'<p class="eyebrow">'+esc(k)+': '+fmt(v)+'</p>').join("")+(r.warnings||[]).map(w=>'<p class="eyebrow">'+esc(w)+'</p>').join("")+'</div>';
 }
 function expenseEditor(tx,mode){
+ if(tx.creditKind) return creditEditor(tx,mode);
  return '<form class="expense-editor" data-expense-mode="'+mode+'" data-expense-id="'+esc(tx.id)+'"><div class="expense-fields"><label>Merchant<input required data-merchant value="'+esc(/^unknown$/i.test(tx.merchant||"")?"":tx.merchant)+'" placeholder="Confirm merchant"></label><label>Purchase date<input required type="date" data-date value="'+esc(/^\d{4}-\d{2}-\d{2}$/.test(tx.date||"")?tx.date:"")+'"></label><label>Amount paid ₹<input required data-amount type="number" min="0.01" step="0.01" value="'+esc(tx.amount||"")+'"></label>'+categoryFields(tx.category,tx.subcategory)+'</div>'+receiptEvidence(tx)+'<p class="eyebrow">Enter pack size in product name (e.g. 500 g); quantity is pack count; price is the entire line total.</p><div data-items>'+ (tx.items||[]).map(itemEditor).join("")+'</div><button type="button" data-add-item class="secondary">+ Add item</button><p data-reconcile role="status" class="eyebrow"></p><button type="submit" class="primary">Save expense</button></form>';
 }
 
 function readExpenseForm(form,original){
  const val=(q)=>form.querySelector(q).value;
+ if(form.querySelector("[data-credit]")) return {...original,creditKind:val("[data-credit]"),merchant:val("[data-merchant]").trim(),date:val("[data-date]"),amount:Number(val("[data-amount]")),category:"Other",items:[]};
  return {...original,merchant:val("[data-merchant]").trim(),date:val("[data-date]"),amount:Number(val("[data-amount]")),category:val("[data-category]"),subcategory:val("[data-subcategory]")||null,items:[...form.querySelectorAll(".expense-item")].map(row=>({id:row.dataset.itemId||uid(),name:row.querySelector("[data-item-name]").value.trim(),quantity:Number(row.querySelector("[data-item-qty]").value),price:Number(row.querySelector("[data-item-price]").value),category:row.querySelector("[data-item-cat]").value,subcategory:row.querySelector("[data-item-sub]").value||null,productAlias:row.querySelector("[data-product-alias]").value.trim()||null,confidence:"high"})),createdAt:original.createdAt||new Date().toISOString()};
 }
 
@@ -1331,6 +1405,7 @@ function commitExpense(form){
 function bindExpenseEditors(){
  document.querySelectorAll(".expense-editor").forEach(form=>{
    if(form.dataset.bound==="true")return;form.dataset.bound="true";
+   if(form.querySelector("[data-credit]")) { form.onsubmit=e=>{e.preventDefault();commitExpense(form);}; return; }
    bindCategorySearch(form);
    const reconcile=()=>{const tx=readExpenseForm(form,{}),sum=tx.items.reduce((n,i)=>n+Math.round(i.price*100),0),delta=Math.round(tx.amount*100)-sum;form.querySelector("[data-reconcile]").textContent=tx.items.length?"Items "+fmt(sum/100)+" · Difference "+fmt(delta/100):"No item details: expense counts toward spending, not product history.";};
    form.addEventListener("input",reconcile);
@@ -1341,11 +1416,11 @@ function bindExpenseEditors(){
 
 // ─── Insights screen ──────────────────────────────────────────────────────────
 function insights() {
-  const priceAlerts = computePriceInsights(state.transactions);
+  const priceAlerts = computePriceInsights(spendingRows());
   const categories  = totalsByCategory();
   const merchants   = totalsByMerchant();
-  const total       = state.transactions.reduce((s, tx) => s + tx.amount, 0);
-  const ordersCount = state.transactions.length;
+  const total       = spendingRows().reduce((s, tx) => s + tx.amount, 0);
+  const ordersCount = spendingRows().length;
   const avgOrder    = ordersCount > 0 ? total / ordersCount : 0;
   const topCat      = categories[0];
   const topMerchant = merchants[0];
@@ -1369,7 +1444,7 @@ function insights() {
     </section>` : ""}
     ${topMerchant ? `
     <section class="card insight-card">
-      <div class="insight-top"><span>Highest spending merchant</span><strong>${state.transactions.filter(tx => tx.merchant === topMerchant.name).length} orders</strong></div>
+      <div class="insight-top"><span>Highest spending merchant</span><strong>${spendingRows().filter(tx => tx.merchant === topMerchant.name).length} orders</strong></div>
       <h3>${esc(topMerchant.name)}</h3>
       <p>${fmt(topMerchant.value)} total spend</p>
     </section>` : ""}
@@ -1396,12 +1471,13 @@ function render() {
       <header class="status"><span>MoneyLens</span><span class="workspace-label">Personal finance</span></header>
       <main class="main">
         <section class="screen ${state.tab === "dashboard" ? "active" : ""}" id="dashboard">${dashboard()}</section>
+        ${state.tab==="household" ? '<section class="screen active" id="household"></section>' : ""}
         <section class="screen ${state.tab === "orders"    ? "active" : ""}" id="orders">${orders()}</section>
         <section class="screen ${state.tab === "import"    ? "active" : ""}" id="import">${importScreen()}</section>
         <section class="screen ${state.tab === "insights"  ? "active" : ""}" id="insights">${insights()}</section>
       </main>
       <nav class="tabbar" aria-label="App navigation">
-        ${[["dashboard","◔","Dashboard"],["orders","☷","Expenses"],["import","↥","Import"],["insights","◌","Insights"]]
+        ${[["dashboard","◔","Dashboard"],["orders","☷","History"],["import","↥","Import"],["insights","◌","Insights"]]
       .map(([id, icon, label]) => `
             <button class="tab ${state.tab === id ? "active" : ""}" data-tab="${id}" aria-label="${label}" ${state.tab === id ? 'aria-current="page"' : ""}>
               <span class="tab-icon" aria-hidden="true">${icon}</span><span class="tab-label">${label}</span>
@@ -1409,6 +1485,7 @@ function render() {
       </nav>
     </div></div>`;
   bindEvents();
+  if(state.tab==="household") openHousehold(document.getElementById("household"));
 
   const statusEl = document.querySelector("#importStatus");
   if (statusEl && window.isSecureContext === false && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
@@ -1483,8 +1560,8 @@ function bindEvents() {
   const donutBtn = document.getElementById("donutBtn");
   if (donutBtn) {
     const openSheet = () => {
-      const total = state.transactions.reduce((s, tx) => s + tx.amount, 0);
-      showChartDetailSheet(totalsByCategory(), total, state.transactions);
+      const total = spendingRows().reduce((s, tx) => s + tx.amount, 0);
+      showChartDetailSheet(totalsByCategory(), total, spendingRows());
     };
     donutBtn.addEventListener("click", openSheet);
     donutBtn.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") openSheet(); });
@@ -1525,10 +1602,11 @@ function bindEvents() {
     finally{input.disabled=false;}
   });
 
-  const startManualExpense=()=>{
-    state.parsed={id:uid(),merchant:"",date:localDate(),amount:0,category:"Other",items:[],source:"manual"};
+  const startManualExpense=(kind)=>{
+    state.parsed={...(kind==="Salary"?{creditKind:kind}:{}),id:uid(),merchant:"",date:localDate(),amount:0,category:"Other",items:[],source:"manual"};
     state.receiptText="";state.tab="import";render();
   };
+  document.getElementById("manualCredit")?.addEventListener("click",()=>startManualExpense("Salary"));
   document.getElementById("manualOrder")?.addEventListener("click",startManualExpense);
   document.getElementById("emptyAddExpense")?.addEventListener("click",startManualExpense);
   for(const id of ["orderSearch","orderCategory","orderFrom","orderTo","orderSort"]){
