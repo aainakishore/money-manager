@@ -185,10 +185,10 @@ struct CoachView: View {
 
         switch engineMode {
         case .deterministic:
-            let reply = coach.answer(trimmed, transactions: store.transactions, analyzer: store.analyzer)
+            let reply = coach.answer(trimmed, transactions: store.expenseTransactions, analyzer: store.analyzer)
             messages.append(CoachMessage(role: .assistant, text: reply))
         case .localLLM:
-            let fallback = coach.answer(trimmed, transactions: store.transactions, analyzer: store.analyzer)
+            let fallback = coach.answer(trimmed, transactions: store.expenseTransactions, analyzer: store.analyzer)
             do {
                 let history = memoryEnabled
                     ? messages.suffix(8).map { LocalLLMService.ChatMessage(role: $0.role.rawValue, content: $0.text) }
@@ -220,7 +220,7 @@ struct CoachView: View {
     }
 
     private func makeSystemPrompt() -> String {
-        let monthTotal = store.analyzer.monthlyTotal(for: store.transactions, containing: Date())
+        let monthTotal = store.analyzer.monthlyTotal(for: store.expenseTransactions, containing: Date())
         let recurring = store.recurringCharges.prefix(5).map { "\($0.merchant): ~\(AppFormatters.currency($0.averageAmount))" }
         let topMerchants = store.merchantBreakdown.prefix(5).map { "\($0.merchant): \(AppFormatters.currency($0.amount))" }
 

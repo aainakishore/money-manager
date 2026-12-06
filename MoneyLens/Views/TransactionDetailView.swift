@@ -25,18 +25,20 @@ struct TransactionDetailView: View {
                         Text("Source: \(current.source.title)")
                         Text("Source app: \(current.sourceApp)")
                         if let payment = current.paymentApp { Text("Payment app: \(payment)") }
-                        NavigationLink("Merchant insights") {
-                            MerchantInsightDetailView(merchant: current.merchant)
+                        if !current.isCredit {
+                            NavigationLink("Merchant insights") {
+                                MerchantInsightDetailView(merchant: current.merchant)
+                            }
                         }
-                        Button("Delete expense", role: .destructive) { showDelete = true }
+                        Button("Delete transaction", role: .destructive) { showDelete = true }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
-        .navigationTitle("Edit expense")
+        .navigationTitle(current.isCredit ? "Edit credit" : "Edit expense")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Delete this expense?", isPresented: $showDelete, titleVisibility: .visible) {
-            Button("Delete expense", role: .destructive) {
+        .confirmationDialog("Delete this transaction?", isPresented: $showDelete, titleVisibility: .visible) {
+            Button("Delete transaction", role: .destructive) {
                 if store.deleteReviewedExpense(id: transaction.id) { dismiss() }
                 else { storageError = true }
             }
@@ -76,79 +78,89 @@ struct ExpenseEditor: View {
     var body: some View {
         MoneyLensCard {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Expense details").font(.headline)
-                Text("Merchant").font(.subheadline.weight(.medium)).foregroundStyle(MoneyLensTheme.mutedText)
-                TextField("Merchant name", text: $draft.merchant).moneyLensField().focused($editingField)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Purchase date").font(.subheadline.weight(.medium)).foregroundStyle(MoneyLensTheme.mutedText)
-                    DatePicker("Purchase date", selection: $draft.date, displayedComponents: .date)
-                        .labelsHidden().datePickerStyle(.compact)
-                }
-                Toggle("Purchase date is correct", isOn: $confirmedDate)
-                Text("Actual amount paid (₹)").font(.subheadline)
-                TextField("Amount", value: $draft.amount, format: .number).keyboardType(.decimalPad).moneyLensField().focused($editingField)
-                IndiaCategorySelector(category: $draft.category, subcategory: $draft.subcategory)
-                if let evidence = draft.receipt {
-                    DisclosureGroup("Extracted receipt evidence") {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("Profile: \(evidence.adapter)")
-                            if let id = evidence.invoiceNumber { Text("Invoice / order: \(id)") }
-                            if let value = evidence.subtotal { Text("Subtotal: \(AppFormatters.currency(value))") }
-                            if let value = evidence.fees { Text("Fees: \(AppFormatters.currency(value))") }
-                            if let value = evidence.discount { Text("Discount: \(AppFormatters.currency(value))") }
-                            if let value = evidence.tax { Text("Tax (may already be included): \(AppFormatters.currency(value))") }
-                            ForEach(evidence.warnings, id: \.self) { warning in Text(warning).foregroundStyle(.orange) }
-                        }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    Text("Extracted evidence is retained as read from the receipt; the reviewed expense above is authoritative.").font(.caption).foregroundStyle(.secondary)
-                }
-                Divider()
-                Text("Items (optional)").font(.headline)
-                Text("Include pack size in the name, e.g. Persimmon 500 g. Quantity is pack count. Enter the total paid for the entire line.").font(.caption).foregroundStyle(.secondary)
-                ForEach($draft.items) { $item in
-                    VStack(alignment: .leading, spacing: 8) {
-                        TextField("Product name", text: $item.name).moneyLensField()
-                        Stepper("Quantity: \(item.quantity)", value: $item.quantity, in: 1...10000)
-                        Text("Line total (₹)").font(.caption)
-                        TextField("Line total", value: Binding<Decimal>(
-                            get: { item.total },
-                            set: { item.unitPrice = $0 / Decimal(max(1, item.quantity)) }
-                        ), format: .number)
-                        .keyboardType(.decimalPad).moneyLensField()
-                        IndiaCategorySelector(category: $item.category, subcategory: $item.subcategory)
-                        Text("Comparison name (optional)").font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
-                        TextField("Canonical product name", text: Binding(
-                            get: { item.productAlias ?? "" },
-                            set: { item.productAlias = $0.isEmpty ? nil : $0 }
-                        )).moneyLensField()
-                        Text("Use the same comparison name for equivalent products across stores. Pack sizes remain separate.").font(.caption).foregroundStyle(.secondary)
-                        Button("Remove item", role: .destructive) {
-                            let id = item.id
-                            draft.items.removeAll { $0.id == id }
+                Text("Transaction details").font(.headline)
+                if draft.source == .manual && draft.receipt == nil && draft.items.isEmpty {
+                    Picker("Transaction type", selection: $draft.creditKind) {
+                        Text("Debit / expense").tag(nil as CreditKind?)
+                        ForEach(CreditKind.allCases, id: \.self) { kind in
+                            Text(kind.rawValue).tag(Optional(kind))
                         }
                     }
-                    .padding(12)
-                    .background(MoneyLensTheme.background, in: RoundedRectangle(cornerRadius: 12))
                 }
-                Button {
-                    draft.items.append(LineItem(name: "", quantity: 1, unitPrice: 0, category: draft.category))
-                } label: { Label("Add item", systemImage: "plus.circle") }
-                if draft.items.isEmpty {
-                    Text("No items added. The full amount will be recorded under the selected category.")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text("Item subtotal: \(AppFormatters.currency(subtotal))")
-                    Text("Difference (fees / discounts / unitemized): \(AppFormatters.currency(draft.amount - subtotal))")
-                        .font(.caption).foregroundStyle(.secondary)
+                Text(draft.isCredit ? "Received from" : "Merchant").font(.subheadline.weight(.medium)).foregroundStyle(MoneyLensTheme.mutedText)
+                TextField(draft.isCredit ? "Payer or merchant name" : "Merchant name", text: $draft.merchant).moneyLensField().focused($editingField)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Transaction date").font(.subheadline.weight(.medium)).foregroundStyle(MoneyLensTheme.mutedText)
+                    DatePicker("Transaction date", selection: $draft.date, displayedComponents: .date)
+                        .labelsHidden().datePickerStyle(.compact)
                 }
-                if !valid { Text("Confirm merchant, date and positive amounts before saving.").font(.caption).foregroundStyle(.orange) }
+                Toggle("Transaction date is correct", isOn: $confirmedDate)
+                Text(draft.isCredit ? "Amount received (₹)" : "Actual amount paid (₹)").font(.subheadline)
+                TextField("Amount", value: $draft.amount, format: .number).keyboardType(.decimalPad).moneyLensField().focused($editingField)
+                if !draft.isCredit {
+                    IndiaCategorySelector(category: $draft.category, subcategory: $draft.subcategory)
+                    if let evidence = draft.receipt {
+                        DisclosureGroup("Extracted receipt evidence") {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("Profile: \(evidence.adapter)")
+                                if let id = evidence.invoiceNumber { Text("Invoice / order: \(id)") }
+                                if let value = evidence.subtotal { Text("Subtotal: \(AppFormatters.currency(value))") }
+                                if let value = evidence.fees { Text("Fees: \(AppFormatters.currency(value))") }
+                                if let value = evidence.discount { Text("Discount: \(AppFormatters.currency(value))") }
+                                if let value = evidence.tax { Text("Tax (may already be included): \(AppFormatters.currency(value))") }
+                                ForEach(evidence.warnings, id: \.self) { warning in Text(warning).foregroundStyle(.orange) }
+                            }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        Text("Extracted evidence is retained as read from the receipt; the reviewed expense above is authoritative.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Divider()
+                    Text("Items (optional)").font(.headline)
+                    Text("Include pack size in the name, e.g. Persimmon 500 g. Quantity is pack count. Enter the total paid for the entire line.").font(.caption).foregroundStyle(.secondary)
+                    ForEach($draft.items) { $item in
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextField("Product name", text: $item.name).moneyLensField()
+                            Stepper("Quantity: \(item.quantity)", value: $item.quantity, in: 1...10000)
+                            Text("Line total (₹)").font(.caption)
+                            TextField("Line total", value: Binding<Decimal>(
+                                get: { item.total },
+                                set: { item.unitPrice = $0 / Decimal(max(1, item.quantity)) }
+                            ), format: .number)
+                            .keyboardType(.decimalPad).moneyLensField()
+                            IndiaCategorySelector(category: $item.category, subcategory: $item.subcategory)
+                            Text("Comparison name (optional)").font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
+                            TextField("Canonical product name", text: Binding(
+                                get: { item.productAlias ?? "" },
+                                set: { item.productAlias = $0.isEmpty ? nil : $0 }
+                            )).moneyLensField()
+                            Text("Use the same comparison name for equivalent products across stores. Pack sizes remain separate.").font(.caption).foregroundStyle(.secondary)
+                            Button("Remove item", role: .destructive) {
+                                let id = item.id
+                                draft.items.removeAll { $0.id == id }
+                            }
+                        }
+                        .padding(12)
+                        .background(MoneyLensTheme.background, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    Button {
+                        draft.items.append(LineItem(name: "", quantity: 1, unitPrice: 0, category: draft.category))
+                    } label: { Label("Add item", systemImage: "plus.circle") }
+                    if draft.items.isEmpty {
+                        Text("No items added. The full amount will be recorded under the selected category.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("Item subtotal: \(AppFormatters.currency(subtotal))")
+                        Text("Difference (fees / discounts / unitemized): \(AppFormatters.currency(draft.amount - subtotal))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if !valid { Text("Confirm the name, date and positive amounts before saving.").font(.caption).foregroundStyle(.orange) }
                 Button {
                     editingField = false
                     if !draft.items.isEmpty && absDecimal(draft.amount - subtotal) > Decimal(string: "0.01")! {
                         showMismatch = true
                     } else { save() }
                 } label: {
-                    Text("Save expense").frame(maxWidth: .infinity)
+                    Text(draft.isCredit ? "Save credit" : "Save expense").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(PrimaryMoneyLensButtonStyle()).disabled(!valid)
             }
@@ -172,6 +184,10 @@ struct ExpenseEditor: View {
         guard valid else { return }
         var updated = draft
         updated.merchant = draft.merchant.trimmingCharacters(in: .whitespacesAndNewlines)
+        if updated.isCredit {
+            updated.category = .other
+            updated.subcategory = nil
+        }
         updated.items = draft.items.map { item in
             var copy = item
             copy.name = item.name.trimmingCharacters(in: .whitespacesAndNewlines)

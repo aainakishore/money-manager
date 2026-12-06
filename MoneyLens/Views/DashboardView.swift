@@ -5,11 +5,11 @@ struct DashboardView: View {
     @EnvironmentObject private var store: SpendingStore
     @State private var month = Date()
     private var monthRows: [SpendTransaction] {
-        store.transactions.filter { store.analyzer.calendar.isDate($0.date, equalTo: month, toGranularity: .month) }
+        store.expenseTransactions.filter { store.analyzer.calendar.isDate($0.date, equalTo: month, toGranularity: .month) }
     }
-    private var total: Decimal { store.analyzer.monthlyTotal(for: store.transactions, containing: month) }
-    private var categories: [CategorySpend] { store.analyzer.categoryBreakdown(for: store.transactions, containing: month) }
-    private var merchants: [MerchantSpend] { store.analyzer.merchantBreakdown(for: store.transactions, containing: month) }
+    private var total: Decimal { store.analyzer.monthlyTotal(for: store.expenseTransactions, containing: month) }
+    private var categories: [CategorySpend] { store.analyzer.categoryBreakdown(for: store.expenseTransactions, containing: month) }
+    private var merchants: [MerchantSpend] { store.analyzer.merchantBreakdown(for: store.expenseTransactions, containing: month) }
 
     var body: some View {
         NavigationStack {
@@ -58,6 +58,13 @@ struct DashboardView: View {
                 }
             }
             .navigationTitle("MoneyLens")
+            .toolbar {
+                NavigationLink {
+                    FamilyModeView()
+                } label: {
+                    Label("Household plan", systemImage: "person.2")
+                }
+            }
         }
     }
 

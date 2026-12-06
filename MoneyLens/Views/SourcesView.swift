@@ -242,7 +242,7 @@ struct SourcesView: View {
                     List {
                         if let incoming = pendingSync {
                             Section("Incoming file") {
-                                Text("\(incoming.transactions.count) active expenses")
+                                Text("\(incoming.transactions.count) active transactions")
                                 Text("\(incoming.records.filter { $0.transaction == nil }.count) deletion markers")
                                 Text("\(conflictDescriptions.count) conflicts")
                             }

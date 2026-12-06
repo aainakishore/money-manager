@@ -5,6 +5,21 @@ import XCTest
 final class PortableBackupTests: XCTestCase {
     private let passphrase = "test-passphrase-2026"
 
+    func testHouseholdSplitAcrossIncomeChanges() throws {
+        var plan = HouseholdPlan()
+        plan.costs = [HouseholdCost(name: "Shared", amount: 100000)]
+        XCTAssertNil(plan.firstShare)
+        plan.first.income = 80000
+        plan.second.income = 200000
+        XCTAssertEqual(plan.firstShare, Decimal(string: "28571.43"))
+        plan.first.income = 0
+        XCTAssertEqual(plan.firstShare, 0)
+        plan.custom = true
+        plan.firstPercent = 10
+        XCTAssertEqual(plan.firstShare, 10000)
+        XCTAssertEqual(try JSONDecoder().decode(HouseholdPlan.self, from: JSONEncoder().encode(plan)), plan)
+    }
+
     func testRoundTripRandomSaltAndWrongPassword() throws {
         let plain = Data("private test transactions".utf8)
         let first = try PortableBackup.seal(plain, passphrase: passphrase)
@@ -56,5 +71,19 @@ final class PortableBackupTests: XCTestCase {
         var invalid = rows[0]
         invalid.amount = -1
         XCTAssertThrowsError(try PortableBackup.decodeTransactions(encoder.encode([invalid])))
+    }
+
+    func testCreditAndLegacyDebitRoundTripTogether() throws {
+        let debit = SampleData.transactions[0]
+        var refund = debit
+        refund.id = UUID()
+        refund.items = []
+        refund.creditKind = .refund
+        let restored = try SyncLedger.decode(SyncLedger.bootstrap([debit, refund]).encoded()).transactions
+
+        XCTAssertEqual(restored.first { $0.id == debit.id }?.isCredit, false)
+        XCTAssertEqual(restored.first { $0.id == refund.id }?.creditKind, .refund)
+        XCTAssertEqual(restored.first { $0.id == refund.id }?.amount, refund.amount)
+        XCTAssertEqual(restored.filter { ExpenseQuery.matches($0, search: "refund") }.map(\.id), [refund.id])
     }
 }

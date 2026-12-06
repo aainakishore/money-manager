@@ -1,5 +1,51 @@
 import Foundation
 
+struct HouseholdPerson: Codable, Equatable {
+    var name: String
+    var income: Decimal = 0
+    var sleep = 56
+    var work = 0
+    var care = 0
+    var study = 0
+}
+
+struct HouseholdCost: Identifiable, Codable, Equatable {
+    var id = UUID()
+    var name: String
+    var amount: Decimal = 0
+}
+
+struct HouseholdDuty: Identifiable, Codable, Equatable {
+    var id = UUID()
+    var name: String
+    var owner = 0
+}
+
+struct HouseholdPlan: Codable, Equatable {
+    var first = HouseholdPerson(name: "Partner A")
+    var second = HouseholdPerson(name: "Partner B")
+    var costs = ["Home and groceries", "Help at home", "Travel fund", "Learning fund", "Health and care"].map { HouseholdCost(name: $0) }
+    var custom = false
+    var firstPercent = 50
+    var responsibilities = ""
+    var duties = ["Meals and grocery planning", "Bills and renewals", "Care and appointments"].map { HouseholdDuty(name: $0) }
+    var lifeStage = ""
+    var agreement = ""
+    var review = Calendar.current.date(byAdding: .month, value: 1, to: Date()) ?? Date()
+    var total: Decimal { costs.reduce(0) { $0 + $1.amount } }
+    var firstShare: Decimal? {
+        let income = first.income + second.income
+        guard total == 0 || custom || income > 0 else { return nil }
+        var raw = custom ? total * Decimal(firstPercent) / 100 : income > 0 ? total * first.income / income : 0
+        var rounded = Decimal.zero
+        NSDecimalRound(&rounded, &raw, 2, .plain)
+        return rounded
+    }
+    var valid: Bool {
+        first.income >= 0 && second.income >= 0 && costs.allSatisfy { $0.amount >= 0 }
+    }
+}
+
 public struct LineItem: Codable, Hashable, Identifiable {
     public var id: UUID
     public var name: String
@@ -46,6 +92,12 @@ public struct LineItem: Codable, Hashable, Identifiable {
     }
 }
 
+public enum CreditKind: String, Codable, CaseIterable {
+    case salary = "Salary"
+    case refund = "Refund"
+    case other = "Other credit"
+}
+
 public struct SpendTransaction: Codable, Hashable, Identifiable {
     public var id: UUID
     public var date: Date
@@ -60,6 +112,9 @@ public struct SpendTransaction: Codable, Hashable, Identifiable {
     public var confidence: Double
     public var receipt: ReceiptEvidence?
     public var subcategory: String?
+    public var creditKind: CreditKind?
+
+    public var isCredit: Bool { creditKind != nil }
 
     public init(
         id: UUID = UUID(),
@@ -74,7 +129,8 @@ public struct SpendTransaction: Codable, Hashable, Identifiable {
         items: [LineItem],
         confidence: Double = 1.0,
         receipt: ReceiptEvidence? = nil,
-        subcategory: String? = nil
+        subcategory: String? = nil,
+        creditKind: CreditKind? = nil
     ) {
         self.id = id
         self.date = date
@@ -89,6 +145,7 @@ public struct SpendTransaction: Codable, Hashable, Identifiable {
         self.confidence = confidence
         self.receipt = receipt
         self.subcategory = subcategory
+        self.creditKind = creditKind
     }
 }
 
