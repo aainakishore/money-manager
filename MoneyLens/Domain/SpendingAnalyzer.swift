@@ -506,7 +506,7 @@ public enum ExpenseQuery {
         if let endExclusive, tx.date >= endExclusive { return false }
         if let category, tx.category != category && !tx.items.contains(where: { $0.category == category }) { return false }
         let terms = search.lowercased().split(whereSeparator: \.isWhitespace)
-        let text = ([tx.merchant, tx.category.title, tx.subcategory ?? "", tx.receipt?.invoiceNumber ?? ""] + tx.items.flatMap { [$0.name, $0.productAlias ?? "", $0.category.title, $0.subcategory ?? ""] }).joined(separator: " ").lowercased()
+        let text = ([tx.merchant, tx.category.title, tx.creditKind?.rawValue ?? "", tx.isCredit ? "credit" : "debit expense", tx.subcategory ?? "", tx.receipt?.invoiceNumber ?? ""] + tx.items.flatMap { [$0.name, $0.productAlias ?? "", $0.category.title, $0.subcategory ?? ""] }).joined(separator: " ").lowercased()
         return terms.allSatisfy { text.contains($0) }
     }
 }

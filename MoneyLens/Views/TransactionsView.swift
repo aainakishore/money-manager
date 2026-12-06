@@ -13,6 +13,10 @@ struct TransactionsView: View {
     @State private var selectedExpense: SpendTransaction?
     @FocusState private var searchFocused: Bool
     #endif
+    private func total(credit: Bool) -> Decimal {
+        filtered.filter { $0.isCredit == credit }.reduce(.zero) { $0 + $1.amount }
+    }
+
     private var filtered: [SpendTransaction] {
         let calendar = Calendar.current
         let now = Date()
@@ -36,7 +40,7 @@ struct TransactionsView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 10) {
                                 Image(systemName: "magnifyingglass").foregroundStyle(MoneyLensTheme.mutedText)
-                                TextField("Search expenses", text: $search)
+                                TextField("Search transactions", text: $search)
                                 #if targetEnvironment(macCatalyst)
                                     .focused($searchFocused)
                                 #endif
@@ -63,10 +67,9 @@ struct TransactionsView: View {
                             }
                             .font(.subheadline)
                             Divider()
-                            HStack(alignment: .firstTextBaseline) {
-                                Text("\(filtered.count) expenses").font(.subheadline).foregroundStyle(MoneyLensTheme.mutedText)
-                                Spacer(minLength: 8)
-                                Text(AppFormatters.currency(filtered.reduce(Decimal.zero) { $0 + $1.amount })).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                            HStack(spacing: 16) {
+                                historyTotal("Debits", amount: total(credit: false))
+                                historyTotal("Credits", amount: total(credit: true))
                             }
                         }
                     }
@@ -87,12 +90,12 @@ struct TransactionsView: View {
                                             MerchantIconView(merchant: transaction.merchant, category: transaction.category)
                                             VStack(alignment: .leading) {
                                                 Text(transaction.merchant).font(.subheadline.weight(.medium)).lineLimit(1)
-                                                Text("\(transaction.items.count) items").font(.caption).foregroundStyle(.secondary)
+                                                Text(transaction.isCredit ? "Credit" : "\(transaction.items.count) items").font(.caption).foregroundStyle(.secondary)
                                             }
                                         }.frame(maxWidth: .infinity, alignment: .leading)
                                         Text(AppFormatters.shortDate.string(from: transaction.date)).frame(width: 105, alignment: .leading)
-                                        Text(transaction.subcategory ?? transaction.category.title).lineLimit(2).frame(width: 160, alignment: .leading)
-                                        Text(AppFormatters.currency(transaction.amount)).monospacedDigit().frame(width: 100, alignment: .trailing)
+                                        Text(transaction.creditKind?.rawValue ?? transaction.subcategory ?? transaction.category.title).lineLimit(2).frame(width: 160, alignment: .leading)
+                                        Text(historyAmount(transaction)).monospacedDigit().frame(width: 100, alignment: .trailing)
                                     }.font(.subheadline).padding(.vertical, 8).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
                                 Divider()
@@ -106,21 +109,21 @@ struct TransactionsView: View {
                                 }.buttonStyle(.plain)
                             }
                             #endif
-                            if filtered.isEmpty { Text("No matching expenses").foregroundStyle(.secondary) }
+                            if filtered.isEmpty { Text("No matching transactions").foregroundStyle(.secondary) }
                         }
                     }
                 }
             }
-            .navigationTitle("Expenses")
+            .navigationTitle("History")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button { appState.requestImport(.manual) } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("New expense")
+                        .accessibilityLabel("New transaction")
                 }
             }
             #if targetEnvironment(macCatalyst)
             .toolbar {
-                Button { searchFocused = true } label: { Label("Find expenses", systemImage: "magnifyingglass") }
+                Button { searchFocused = true } label: { Label("Find transactions", systemImage: "magnifyingglass") }
                     .keyboardShortcut("f", modifiers: .command)
             }
             .sheet(item: $selectedExpense) { transaction in
@@ -132,6 +135,18 @@ struct TransactionsView: View {
             #endif
         }
     }
+
+    private func historyTotal(_ title: String, amount: Decimal) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
+            Text(AppFormatters.currency(amount)).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private func historyAmount(_ transaction: SpendTransaction) -> String {
+    (transaction.isCredit ? "+" : "−") + AppFormatters.currency(transaction.amount)
 }
 
 struct TransactionRow: View {
@@ -147,15 +162,15 @@ struct TransactionRow: View {
                     .font(.body.weight(.medium))
                     .foregroundStyle(MoneyLensTheme.text)
                     .lineLimit(2)
-                Text(transaction.subcategory ?? transaction.category.title)
+                Text(transaction.creditKind?.rawValue ?? transaction.subcategory ?? transaction.category.title)
                     .font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("\(AppFormatters.shortDate.string(from: transaction.date)) · \(transaction.items.count) items")
+                Text("\(AppFormatters.shortDate.string(from: transaction.date)) · \(transaction.isCredit ? "Credit" : "\(transaction.items.count) items")")
                     .font(.caption2).foregroundStyle(MoneyLensTheme.mutedText)
             }.frame(maxWidth: .infinity, alignment: .leading)
-            Text(AppFormatters.currency(transaction.amount))
+            Text(historyAmount(transaction))
                 .font(.subheadline.weight(.semibold)).monospacedDigit()
-                .foregroundStyle(MoneyLensTheme.text)
+                .foregroundStyle(transaction.isCredit ? MoneyLensTheme.teal : MoneyLensTheme.text)
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .layoutPriority(1)
         }

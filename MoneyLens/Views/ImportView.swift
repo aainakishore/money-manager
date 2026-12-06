@@ -11,7 +11,7 @@ struct ImportView: View {
     @State private var dropTargeted = false
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var parsedTransaction: SpendTransaction?
-    @State private var statusMessage = "Paste receipt text, choose a photo/PDF, or add an expense manually."
+    @State private var statusMessage = "Paste receipt text, choose a photo/PDF, or add a transaction manually."
     @State private var isReadingImage = false
     @State private var showDuplicateAlert = false
     @State private var dedupeMatch: DedupeMatch?
@@ -105,7 +105,7 @@ struct ImportView: View {
             ReceiptDiffCard(rawText: receiptText, parsedItems: parsedTransaction.items.map(\.name))
             Button("Discard review", role: .destructive) {
                 self.parsedTransaction = nil
-                statusMessage = "Review discarded. No expense was saved."
+                statusMessage = "Review discarded. No transaction was saved."
                 consumePendingImport()
             }
         } else {
@@ -173,7 +173,7 @@ struct ImportView: View {
         importedViaURL = false
         receiptText = ""
         parsedTransaction = SpendTransaction(date: Date(), merchant: "", sourceApp: "Manual", amount: 0, category: .other, source: .manual, items: [])
-        statusMessage = "Enter your expense details."
+        statusMessage = "Choose the transaction type and enter the details."
     }
 
     // MARK: - Input card
@@ -181,12 +181,12 @@ struct ImportView: View {
     private var inputCard: some View {
         MoneyLensCard {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Add an expense").font(.headline)
+                Text("Add a transaction").font(.headline)
                 Text("Choose a receipt or enter the details yourself. Review every amount before saving.")
                     .font(.subheadline).foregroundStyle(MoneyLensTheme.mutedText)
                 VStack(spacing: 10) {
                     Button { beginManualExpense() } label: {
-                        Label("Manual expense", systemImage: "plus").frame(maxWidth: .infinity)
+                        Label("Manual entry", systemImage: "plus").frame(maxWidth: .infinity)
                     }.buttonStyle(PrimaryMoneyLensButtonStyle())
                     Button { showPDFPicker = true } label: {
                         Label("Choose PDF or image", systemImage: "doc").frame(maxWidth: .infinity)
@@ -305,7 +305,7 @@ struct ImportView: View {
             return
         }
         parsedTransaction = nil
-        statusMessage = "Imported \(transaction.merchant) order."
+        statusMessage = "Saved \(transaction.merchant) \(transaction.isCredit ? "credit" : "expense")."
         consumePendingImport()
     }
 

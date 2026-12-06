@@ -273,32 +273,34 @@ final class SpendingStore: ObservableObject {
     /// Current calendar month for dashboard display
     var selectedMonth: Date { Date() }
 
+    var expenseTransactions: [SpendTransaction] { transactions.filter { !$0.isCredit } }
+
     var monthlyTotal: Decimal {
-        analyzer.monthlyTotal(for: transactions, containing: selectedMonth)
+        analyzer.monthlyTotal(for: expenseTransactions, containing: selectedMonth)
     }
 
     var categoryBreakdown: [CategorySpend] {
-        analyzer.categoryBreakdown(for: transactions, containing: selectedMonth)
+        analyzer.categoryBreakdown(for: expenseTransactions, containing: selectedMonth)
     }
 
     var merchantBreakdown: [MerchantSpend] {
-        analyzer.merchantBreakdown(for: transactions, containing: selectedMonth)
+        analyzer.merchantBreakdown(for: expenseTransactions, containing: selectedMonth)
     }
 
     var priceInsights: [PriceChangeInsight] {
-        analyzer.priceIncreaseInsights(for: transactions)
+        analyzer.priceIncreaseInsights(for: expenseTransactions)
     }
 
     var monthOverMonthDeltas: [MonthOverMonthCategoryDelta] {
-        analyzer.monthOverMonthCategoryDeltas(for: transactions, containing: selectedMonth)
+        analyzer.monthOverMonthCategoryDeltas(for: expenseTransactions, containing: selectedMonth)
     }
 
     var unusualSpendAlerts: [SpendAnomaly] {
-        analyzer.unusualWeeklySpendAlerts(for: transactions, containing: Date())
+        analyzer.unusualWeeklySpendAlerts(for: expenseTransactions, containing: Date())
     }
 
     var recurringCharges: [RecurringChargeInsight] {
-        analyzer.recurringCharges(for: transactions)
+        analyzer.recurringCharges(for: expenseTransactions)
     }
 
     var totalAssets: Decimal { assetAccounts.reduce(Decimal.zero) { $0 + $1.balance } }
@@ -316,7 +318,7 @@ final class SpendingStore: ObservableObject {
 
     func cashflowForecast(windowDays: Int) -> CashflowForecast {
         analyzer.cashflowForecast(
-            for: transactions,
+            for: expenseTransactions,
             liabilities: liabilityAccounts,
             windowDays: windowDays,
             endingAt: Date()
@@ -435,7 +437,7 @@ final class SpendingStore: ObservableObject {
 
     var weeklyActionQueue: [AIActionItem] {
         actionQueueService.generate(
-            transactions: transactions,
+            transactions: expenseTransactions,
             analyzer: analyzer,
             recurringCharges: recurringCharges,
             anomalies: unusualSpendAlerts,
@@ -445,11 +447,11 @@ final class SpendingStore: ObservableObject {
     }
 
     var monthlyJournal: MonthlyJournal {
-        journalGenerator.generate(for: transactions, analyzer: analyzer)
+        journalGenerator.generate(for: expenseTransactions, analyzer: analyzer)
     }
 
     var fraudAlerts: [AnomalyAlert] {
-        fraudDetector.detect(transactions: transactions)
+        fraudDetector.detect(transactions: expenseTransactions)
     }
 
     func cashbackHint(for merchant: String) -> String? {
@@ -541,12 +543,12 @@ final class SpendingStore: ObservableObject {
     }
 
     var budgetStatuses: [CategoryBudgetStatus] {
-        analyzer.budgetStatuses(for: transactions, budgets: categoryBudgets, containing: selectedMonth)
+        analyzer.budgetStatuses(for: expenseTransactions, budgets: categoryBudgets, containing: selectedMonth)
     }
 
     func merchantMonthlySeries(merchant: String, monthsBack: Int = 6) -> [MerchantMonthlyPoint] {
         analyzer.merchantMonthlySeries(
-            for: transactions,
+            for: expenseTransactions,
             merchant: merchant,
             monthsBack: monthsBack,
             endingAt: selectedMonth
@@ -555,7 +557,7 @@ final class SpendingStore: ObservableObject {
 
     func goalProgress(merchant: String, targetMonthlyReduction: Decimal) -> GoalBucketProgress {
         analyzer.goalProgress(
-            for: transactions,
+            for: expenseTransactions,
             merchant: merchant,
             targetMonthlyReduction: targetMonthlyReduction,
             containing: selectedMonth
@@ -563,15 +565,15 @@ final class SpendingStore: ObservableObject {
     }
 
     func averageOrderValue(merchant: String) -> Decimal {
-        analyzer.averageOrderValue(for: transactions, merchant: merchant)
+        analyzer.averageOrderValue(for: expenseTransactions, merchant: merchant)
     }
 
     func mostRepeatedItems(merchant: String) -> [MerchantItemFrequency] {
-        analyzer.mostRepeatedItems(for: transactions, merchant: merchant)
+        analyzer.mostRepeatedItems(for: expenseTransactions, merchant: merchant)
     }
 
     func itemInflationHeatmap(merchant: String, monthsBack: Int = 6) -> [ItemInflationCell] {
-        analyzer.itemInflationHeatmap(for: transactions, merchant: merchant, monthsBack: monthsBack, endingAt: selectedMonth)
+        analyzer.itemInflationHeatmap(for: expenseTransactions, merchant: merchant, monthsBack: monthsBack, endingAt: selectedMonth)
     }
 
     // MARK: - Mutations
@@ -638,12 +640,12 @@ final class SpendingStore: ObservableObject {
             guard let index = next.firstIndex(where: { $0.id == transaction.id }) else { transactionWriteError = "The expense no longer exists."; return false }
             next[index] = transaction
         } else {
-            guard !next.contains(where: { $0.id == transaction.id }) else { transactionWriteError = "This expense ID is already saved. Open Expenses to check it."; return false }
+            guard !next.contains(where: { $0.id == transaction.id }) else { transactionWriteError = "This transaction is already saved. Open History to check it."; return false }
             next.append(transaction)
         }
         next.sort { $0.date > $1.date }
         guard persistReviewedExpenses(next) else { return false }
-        if !replacing && transaction.source != .upiDeepLink { reconcilePendingPayments(with: transaction) }
+        if !replacing && !transaction.isCredit && transaction.source != .upiDeepLink { reconcilePendingPayments(with: transaction) }
         return true
     }
 
@@ -1063,6 +1065,7 @@ final class SpendingStore: ObservableObject {
     }
 
     private func dedupeScore(candidate: SpendTransaction, existing: SpendTransaction) -> DedupeMatch? {
+        guard candidate.isCredit == existing.isCredit else { return nil }
         var score = 0.0
         var reasons: [String] = []
 

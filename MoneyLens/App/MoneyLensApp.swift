@@ -60,7 +60,7 @@ struct MoneyLensApp: App {
         #if targetEnvironment(macCatalyst)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New expense") { appState.requestImport(.manual) }
+                Button("New transaction") { appState.requestImport(.manual) }
                     .keyboardShortcut("n", modifiers: .command)
                     .disabled(lockManager.isLocked)
                 Button("Open receipt…") { appState.requestImport(.chooseFile) }
@@ -69,7 +69,7 @@ struct MoneyLensApp: App {
             }
             CommandMenu("MoneyLens") {
                 Button("Dashboard") { appState.activeTab = 0 }.keyboardShortcut("1", modifiers: .command).disabled(lockManager.isLocked)
-                Button("Expenses") { appState.activeTab = 1 }.keyboardShortcut("2", modifiers: .command).disabled(lockManager.isLocked)
+                Button("History") { appState.activeTab = 1 }.keyboardShortcut("2", modifiers: .command).disabled(lockManager.isLocked)
                 Button("Import") { appState.activeTab = 2 }.keyboardShortcut("3", modifiers: .command).disabled(lockManager.isLocked)
                 Button("Insights") { appState.activeTab = 3 }.keyboardShortcut("4", modifiers: .command).disabled(lockManager.isLocked)
                 Button("Sync & backups") { appState.activeTab = 7 }.keyboardShortcut("5", modifiers: .command).disabled(lockManager.isLocked)
@@ -92,10 +92,16 @@ struct MoneyLensApp: App {
         let tx = SpendTransaction(date: Date(), merchant: "CI test merchant", sourceApp: "Manual", amount: 500,
                                   category: .shopping, source: .manual, items: [], subcategory: "Gifts & novelty")
         guard store.saveReviewedExpense(tx) else { finish("FAIL save: " + (store.transactionWriteError ?? "unknown")); return }
+        let credit = SpendTransaction(date: Date(), merchant: "CI test refund", sourceApp: "Manual", amount: 100,
+                                      category: .other, source: .manual, items: [], creditKind: .refund)
+        guard store.saveReviewedExpense(credit) else { finish("FAIL credit save"); return }
         let reloaded = SpendingStore()
         guard let saved = reloaded.transaction(for: tx.id), saved.amount == 500,
               saved.items.isEmpty, saved.subcategory == "Gifts & novelty" else { finish("FAIL reload"); return }
+        guard reloaded.transaction(for: credit.id)?.creditKind == .refund,
+              reloaded.expenseTransactions.map(\.id) == [tx.id] else { finish("FAIL credit reload or spending exclusion"); return }
         guard reloaded.deleteReviewedExpense(id: tx.id) else { finish("FAIL delete: " + (reloaded.transactionWriteError ?? "unknown")); return }
+        guard reloaded.deleteReviewedExpense(id: credit.id) else { finish("FAIL credit delete"); return }
         guard SpendingStore().transactions.isEmpty else { finish("FAIL deletion reload"); return }
         finish("PASS")
     }

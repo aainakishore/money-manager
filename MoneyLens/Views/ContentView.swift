@@ -21,7 +21,7 @@ struct ContentView: View {
 
             TransactionsView()
                 .tabItem {
-                    Label("Expenses", systemImage: "list.bullet.rectangle")
+                    Label("History", systemImage: "list.bullet.rectangle")
                 }
                 .tag(1)
 
@@ -99,7 +99,7 @@ struct ContentView: View {
 
     private let primaryDestinations = [
         Destination(id: 0, title: "Dashboard", icon: "chart.pie"),
-        Destination(id: 1, title: "Expenses", icon: "list.bullet.rectangle"),
+        Destination(id: 1, title: "History", icon: "list.bullet.rectangle"),
         Destination(id: 2, title: "Import receipts", icon: "square.and.arrow.down"),
         Destination(id: 3, title: "Insights", icon: "chart.bar.xaxis")
     ]
@@ -123,7 +123,7 @@ struct ContentView: View {
                     Button {
                         appState.requestImport(.manual)
                     } label: {
-                        Label("New expense", systemImage: "plus").frame(maxWidth: .infinity, alignment: .leading)
+                        Label("New transaction", systemImage: "plus").frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.borderedProminent)
                     sidebarSection("EXPENSES", primaryDestinations)
                     sidebarSection("FINANCE", financeDestinations)

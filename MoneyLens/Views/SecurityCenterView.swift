@@ -156,12 +156,12 @@ struct SecurityCenterView: View {
 
                 MoneyLensCard {
                     VStack(alignment: .leading, spacing: 6) {
-                        MoneyLensSectionLabel(title: "Family mode (not configured)")
+                        MoneyLensSectionLabel(title: "Household")
                         NavigationLink {
                             FamilyModeView()
                         } label: {
                             HStack {
-                                Label("Family sharing information", systemImage: "person.3")
+                                Label("Household plan", systemImage: "person.2")
                                     .font(.system(size: 12, weight: .semibold))
                                 Spacer()
                                 Image(systemName: "chevron.right")

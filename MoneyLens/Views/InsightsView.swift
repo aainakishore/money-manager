@@ -26,8 +26,8 @@ struct InsightsView: View {
             MoneyLensScreen {
                 VStack(alignment: .leading, spacing: 16) {
 
-                    ProductHistoryCard(histories: store.analyzer.productHistories(for: store.transactions))
-                    IndiaSubcategoryCard(rows: store.analyzer.subcategoryBreakdown(for: store.transactions, containing: store.selectedMonth))
+                    ProductHistoryCard(histories: store.analyzer.productHistories(for: store.expenseTransactions))
+                    IndiaSubcategoryCard(rows: store.analyzer.subcategoryBreakdown(for: store.expenseTransactions, containing: store.selectedMonth))
 
                     if !store.unusualSpendAlerts.isEmpty {
                         ForEach(store.unusualSpendAlerts) { alert in
