@@ -15,6 +15,17 @@ struct DashboardView: View {
         NavigationStack {
             MoneyLensScreen {
                 VStack(alignment: .leading, spacing: 16) {
+                    #if !targetEnvironment(macCatalyst)
+                    if !store.paymentQueue(includeConfirmed: false).isEmpty {
+                        NavigationLink {
+                            PayView()
+                        } label: {
+                            Label("Review pending UPI payments", systemImage: "clock")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(SecondaryMoneyLensButtonStyle())
+                    }
+                    #endif
                     HStack(spacing: 8) {
                         Button { shiftMonth(-1) } label: {
                             Image(systemName: "chevron.left").frame(width: 44, height: 44)
@@ -59,10 +70,21 @@ struct DashboardView: View {
             }
             .navigationTitle("MoneyLens")
             .toolbar {
-                NavigationLink {
-                    FamilyModeView()
-                } label: {
-                    Label("Household plan", systemImage: "person.2")
+                #if !targetEnvironment(macCatalyst)
+                ToolbarItem(placement: .topBarLeading) {
+                    NavigationLink {
+                        PayView(startWithCamera: true)
+                    } label: {
+                        Label("Scan and pay", systemImage: "qrcode.viewfinder")
+                    }
+                }
+                #endif
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink {
+                        FamilyModeView()
+                    } label: {
+                        Label("Household plan", systemImage: "person.2")
+                    }
                 }
             }
         }

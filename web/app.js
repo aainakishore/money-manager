@@ -282,7 +282,7 @@ function toWire(tx,old){
    return {id:syncUUID(item.id)?syncID(item.id):prior?.id??uid(),name:item.name,quantity:q,unitPrice:price,category:wireCategory(item.category||tx.category),categoryConfidence:["high","medium","low"].includes(item.confidence)?item.confidence:"medium",...(prior?.sku?{sku:prior.sku}:{}),...(item.subcategory?{subcategory:item.subcategory}:{}),...(item.productAlias?{productAlias:item.productAlias}:{})};
  });
  const receipt=tx.receipt?{adapter:String(tx.receipt.adapter||"Generic"),warnings:Array.isArray(tx.receipt.warnings)?tx.receipt.warnings.map(String):[],...Object.fromEntries(["invoiceNumber","subtotal","fees","discount","tax"].filter(k=>tx.receipt[k]!==null&&tx.receipt[k]!==undefined).map(k=>[k,tx.receipt[k]]))}:undefined;
- return {id:syncID(tx.id),...(tx.creditKind ? {creditKind:tx.creditKind} : {}),date:old&&wireDate(old.date)===tx.date?old.date:new Date(tx.date+"T12:00:00+05:30").toISOString().replace(".000Z","Z"),merchant:tx.merchant,sourceApp:tx.sourceApp||old?.sourceApp||tx.merchant,amount:tx.amount,currencyCode:"INR",category:wireCategory(tx.category),source,items,confidence:typeof old?.confidence==="number"?old.confidence:0.9,...(tx.paymentApp||old?.paymentApp?{paymentApp:tx.paymentApp||old.paymentApp}:{}),...(receipt?{receipt}:{}),...(tx.subcategory?{subcategory:tx.subcategory}:{})};
+ return {id:syncID(tx.id),...(tx.creditKind ? {creditKind:tx.creditKind} : {}),...(tx.liteTopUp ? {liteTopUp:true} : {}),...(tx.liteFundingID ? {liteFundingID:syncID(tx.liteFundingID)} : {}),...(typeof tx.upiPending === "boolean" ? {upiPending:tx.upiPending} : {}),date:old&&wireDate(old.date)===tx.date?old.date:new Date(tx.date+"T12:00:00+05:30").toISOString().replace(".000Z","Z"),merchant:tx.merchant,sourceApp:tx.sourceApp||old?.sourceApp||tx.merchant,amount:tx.amount,currencyCode:"INR",category:wireCategory(tx.category),source,items,confidence:typeof old?.confidence==="number"?old.confidence:0.9,...(tx.paymentApp||old?.paymentApp?{paymentApp:tx.paymentApp||old.paymentApp}:{}),...(receipt?{receipt}:{}),...(tx.subcategory?{subcategory:tx.subcategory}:{})};
 }
 function fromWire(tx){
  if(!syncUUID(tx.id)||!validMoney(tx.amount)||tx.currencyCode!=="INR"||typeof tx.merchant!=="string"||!tx.merchant.trim()||!Array.isArray(tx.items)||!Number.isFinite(tx.confidence)||typeof tx.sourceApp!=="string"||!["receiptEmail","shareSheet","screenshotOCR","bankFeed","paymentNotification","upiDeepLink","manual"].includes(tx.source))throw Error("Unsupported transaction in sync file");
@@ -292,7 +292,7 @@ function fromWire(tx){
    ids.add(syncID(i.id));return {id:syncID(i.id),name:i.name,quantity:i.quantity,price:i.unitPrice*i.quantity,category:browserCategory(i.category),confidence:i.categoryConfidence,subcategory:i.subcategory,productAlias:i.productAlias};
  });
  if(tx.receipt&&(!Array.isArray(tx.receipt.warnings)||tx.receipt.warnings.some(x=>typeof x!=="string")||typeof tx.receipt.adapter!=="string"))throw Error("Invalid receipt evidence");
- return {id:syncID(tx.id),...(tx.creditKind ? {creditKind:tx.creditKind} : {}),date:wireDate(tx.date),merchant:tx.merchant,sourceApp:tx.sourceApp,paymentApp:tx.paymentApp,amount:tx.amount,category:browserCategory(tx.category),subcategory:tx.subcategory,source:tx.source,items,receipt:tx.receipt};
+ return {id:syncID(tx.id),...(tx.creditKind ? {creditKind:tx.creditKind} : {}),...(tx.liteTopUp ? {liteTopUp:true} : {}),...(tx.liteFundingID ? {liteFundingID:syncID(tx.liteFundingID)} : {}),...(typeof tx.upiPending === "boolean" ? {upiPending:tx.upiPending} : {}),date:wireDate(tx.date),merchant:tx.merchant,sourceApp:tx.sourceApp,paymentApp:tx.paymentApp,amount:tx.amount,category:browserCategory(tx.category),subcategory:tx.subcategory,source:tx.source,items,receipt:tx.receipt};
 }
 function stableJSON(value){
  if(Array.isArray(value))return "["+value.map(stableJSON).join(",")+"]";
@@ -345,6 +345,7 @@ function writeBrowserSnapshot(value){
 }
 function persistBrowserTransactions(next){
  if(browserStorageBlocked)throw Error("Existing storage is unreadable");
+ validateLiteBalances(next);
  const previous=new Map(state.transactions.map(t=>[syncID(t.id),t])),old=new Map((browserSyncRecords||[]).map(r=>[r.id,r])),newRows=new Map(next.map(t=>[syncID(t.id),t]));
  if(newRows.size!==next.length)throw Error("Duplicate transaction IDs");
  const records=[];
@@ -369,8 +370,22 @@ function applyBrowserLedger(ledger){
  const current=new Map(state.transactions.map(t=>[syncID(t.id),t])),stamps=new Map((browserSyncRecords||[]).map(r=>[r.id,r]));
  const rows=[],records=[];
  for(const r of ledger.records){if(r.transaction){const existing=current.get(r.id);rows.push(existing&&sameWire(stamps.get(r.id)?.wire,r.transaction)?existing:fromWire(r.transaction));}records.push({id:r.id,revision:r.revision,ancestors:r.ancestors,wire:r.transaction,wireJSON:r.transactionJSON,dirty:false});}
+ validateLiteBalances(rows);
  writeBrowserSnapshot({format:"moneylens-local-1",transactions:rows,records});
  browserSyncRecords=records;state.transactions=rows;
+}
+
+function validateLiteBalances(rows) {
+  const topUps = new Map(rows.filter(tx => tx.liteTopUp).map(tx => [syncID(tx.id), {tx, remaining:Math.round(tx.amount * 100)}]));
+  for (const tx of rows) {
+    if (!tx.liteFundingID) continue;
+    const funding = topUps.get(syncID(tx.liteFundingID));
+    const cents = Math.round(tx.amount * 100);
+    if (!funding || tx.date < funding.tx.date || cents <= 0 || tx.creditKind || tx.liteTopUp || cents > funding.remaining) {
+      throw Error("This change would leave a UPI Lite purchase without a valid top-up or enough balance.");
+    }
+    funding.remaining -= cents;
+  }
 }
 async function syncKey(passphrase,salt){
  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(passphrase),"PBKDF2",false,["deriveKey"]);
@@ -811,9 +826,9 @@ function transactionRow(tx, showDelete = false) {
       <div class="tx-icon" style="background:${color}22;color:${color};font-size:17px;line-height:1">${merchantIconMarkup(tx.merchant,emoji)}</div>
       <div class="tx-meta">
         <strong>${esc(tx.merchant||"Unconfirmed merchant")}</strong>
-        <span class="tx-category">${esc(tx.creditKind||tx.subcategory||meta.name)}</span><span class="tx-date">${esc(tx.date||"Date needs confirmation")} · ${(tx.items || []).length} items</span>
+        <span class="tx-category">${esc(tx.creditKind || (tx.upiPending ? "UPI · Awaiting confirmation" : tx.liteTopUp ? "UPI Lite top-up" : tx.liteFundingID ? "Paid from UPI Lite" : tx.subcategory || meta.name))}</span><span class="tx-date">${esc(tx.date||"Date needs confirmation")} · ${(tx.items || []).length} items</span>
       </div>
-      <div class="tx-amount">${tx.creditKind ? "+" : "−"}${fmt(tx.amount)}</div>
+      <div class="tx-amount">${tx.creditKind ? "+" : tx.liteFundingID || tx.upiPending ? "" : "−"}${fmt(tx.amount)}</div>
       ${showDelete ? `<button data-delete="${esc(tx.id)}" aria-label="Delete expense" class="tx-delete">✕</button>` : ""}
     </div>`;
 }
@@ -1127,7 +1142,7 @@ function showAddCategoryModal() {
 }
 
 // ─── Dashboard ────────────────────────────────────────────────────────────────
-function spendingRows() { return state.transactions.filter(tx => !tx.creditKind); }
+function spendingRows() { return state.transactions.filter(tx => !tx.creditKind && !tx.liteTopUp && !tx.upiPending); }
 
 function creditEditor(tx, mode) {
   const kinds = ["Salary", "Refund", "Other credit"];
@@ -1249,7 +1264,7 @@ function expenseMatches(tx, filters={}){
  if(category&&tx.category!==category&&!(tx.items||[]).some(i=>i.category===category))return false;
  if((from||to)&&! /^\d{4}-\d{2}-\d{2}$/.test(tx.date||""))return false;
  if(from&&tx.date<from||to&&tx.date>to)return false;
- const hay=[tx.creditKind,tx.merchant,tx.category,categoryMeta(tx.category).name,tx.subcategory,tx.receipt?.invoiceNumber,...(tx.items||[]).flatMap(i=>[i.name,i.productAlias,i.category,categoryMeta(i.category).name,i.subcategory])].join(" ").toLowerCase();
+ const hay=[tx.creditKind, tx.liteTopUp ? 'UPI Lite top-up' : tx.liteFundingID ? 'Paid from UPI Lite' : '',tx.merchant,tx.category,categoryMeta(tx.category).name,tx.subcategory,tx.receipt?.invoiceNumber,...(tx.items||[]).flatMap(i=>[i.name,i.productAlias,i.category,categoryMeta(i.category).name,i.subcategory])].join(" ").toLowerCase();
  return search.toLowerCase().trim().split(/\s+/).every(t=>hay.includes(t));
 }
 function orders(){
@@ -1273,7 +1288,7 @@ function filterOrders(){
  const rows=[...root.querySelectorAll(".order-entry")],byId=new Map(state.transactions.map(t=>[t.id,t]));
  rows.sort((a,b)=>{const x=byId.get(a.dataset.txId),y=byId.get(b.dataset.txId);return sort==="high"?y.amount-x.amount:sort==="low"?x.amount-y.amount:sort==="oldest"?(x.date||"").localeCompare(y.date||""):(y.date||"").localeCompare(x.date||"");});
  let count=0,total=0,credits=0;
- for(const row of rows){const tx=byId.get(row.dataset.txId);row.hidden=!expenseMatches(tx,filters);if(!row.hidden){count++;if(tx.creditKind) credits+=Number(tx.amount); else total+=Number(tx.amount);}root.appendChild(row);}
+ for(const row of rows){const tx=byId.get(row.dataset.txId);row.hidden=!expenseMatches(tx,filters);if(!row.hidden){count++;if(tx.creditKind) credits+=Number(tx.amount); else if(!tx.liteFundingID && !tx.upiPending) total+=Number(tx.amount);}root.appendChild(row);}
  document.getElementById("orderCount").textContent=count+(count===1?" transaction":" transactions");
  document.getElementById("orderTotal").textContent=fmt(total);
  document.getElementById("creditTotal").textContent=fmt(credits);

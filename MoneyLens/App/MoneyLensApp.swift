@@ -9,9 +9,6 @@ struct MoneyLensApp: App {
     @StateObject private var lockManager = AppLockManager()
 
     init() {
-        UITabBar.appearance().isTranslucent = false
-        UITabBar.appearance().barTintColor = UIColor(MoneyLensTheme.background)
-        UITabBar.appearance().backgroundColor = UIColor(MoneyLensTheme.background)
         UINavigationBar.appearance().largeTitleTextAttributes = [.foregroundColor: UIColor(MoneyLensTheme.text)]
         UINavigationBar.appearance().titleTextAttributes = [.foregroundColor: UIColor(MoneyLensTheme.text)]
     }

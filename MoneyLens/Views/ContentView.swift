@@ -11,7 +11,19 @@ struct ContentView: View {
         #endif
     }
 
-    private var mobileTabs: some View {
+    @ViewBuilder private var mobileTabs: some View {
+        if #available(iOS 26, *) {
+            // The floating tab bar draws over the scroll view and manages its own insets.
+            tabContent
+                .background(MoneyLensTheme.background.ignoresSafeArea())
+        } else {
+            tabContent
+                .toolbarBackground(MoneyLensTheme.background, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
+        }
+    }
+
+    private var tabContent: some View {
         TabView(selection: $appState.activeTab) {
             DashboardView()
                 .tabItem {
@@ -42,8 +54,6 @@ struct ContentView: View {
                 .tabItem { Label("More", systemImage: "ellipsis.circle") }
                 .tag(4)
         }
-        .toolbarBackground(MoneyLensTheme.background, for: .tabBar)
-        .toolbarBackground(.visible, for: .tabBar)
     }
 
     private var mobileMore: some View {
@@ -57,7 +67,7 @@ struct ContentView: View {
                             Divider()
                             moreLink("Spending coach", "message") { CoachView() }
                             Divider()
-                            moreLink("Pay & payment review", "qrcode") { PayView() }
+                            moreLink("Pay someone by UPI", "qrcode") { PayView() }
                             Divider()
                             moreLink("Portfolio", "briefcase") { PortfolioView() }
                             Divider()

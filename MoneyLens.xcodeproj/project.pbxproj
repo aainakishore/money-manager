@@ -522,6 +522,7 @@
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = YES;
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Unlock your MoneyLens financial records.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Scan a recipient’s UPI payment QR code.";
 			};
 			name = Debug;
 		};
@@ -565,6 +566,7 @@
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = YES;
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Unlock your MoneyLens financial records.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Scan a recipient’s UPI payment QR code.";
 			};
 			name = Release;
 		};

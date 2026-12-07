@@ -14,7 +14,10 @@ struct TransactionsView: View {
     @FocusState private var searchFocused: Bool
     #endif
     private func total(credit: Bool) -> Decimal {
-        filtered.filter { $0.isCredit == credit }.reduce(.zero) { $0 + $1.amount }
+        filtered.reduce(.zero) { total, transaction in
+            if credit { return total + (transaction.isCredit ? transaction.amount : 0) }
+            return total + (store.isAwaitingUPIConfirmation(transaction) ? 0 : transaction.bankDebit)
+        }
     }
 
     private var filtered: [SpendTransaction] {
@@ -90,7 +93,7 @@ struct TransactionsView: View {
                                             MerchantIconView(merchant: transaction.merchant, category: transaction.category)
                                             VStack(alignment: .leading) {
                                                 Text(transaction.merchant).font(.subheadline.weight(.medium)).lineLimit(1)
-                                                Text(transaction.isCredit ? "Credit" : "\(transaction.items.count) items").font(.caption).foregroundStyle(.secondary)
+                                                Text(transaction.isCredit ? "Credit" : transaction.isLiteTopUp ? "Lite top-up" : transaction.liteFundingID != nil ? "Paid from Lite" : "\(transaction.items.count) items").font(.caption).foregroundStyle(.secondary)
                                             }
                                         }.frame(maxWidth: .infinity, alignment: .leading)
                                         Text(AppFormatters.shortDate.string(from: transaction.date)).frame(width: 105, alignment: .leading)
@@ -146,7 +149,8 @@ struct TransactionsView: View {
 }
 
 private func historyAmount(_ transaction: SpendTransaction) -> String {
-    (transaction.isCredit ? "+" : "−") + AppFormatters.currency(transaction.amount)
+    let prefix = transaction.isCredit ? "+" : transaction.bankDebit > 0 ? "−" : ""
+    return prefix + AppFormatters.currency(transaction.amount)
 }
 
 struct TransactionRow: View {
@@ -162,10 +166,11 @@ struct TransactionRow: View {
                     .font(.body.weight(.medium))
                     .foregroundStyle(MoneyLensTheme.text)
                     .lineLimit(2)
-                Text(transaction.creditKind?.rawValue ?? transaction.subcategory ?? transaction.category.title)
+                Text(store.isAwaitingUPIConfirmation(transaction) ? "UPI · Awaiting confirmation" :
+                    transaction.creditKind?.rawValue ?? transaction.subcategory ?? transaction.category.title)
                     .font(.caption).foregroundStyle(MoneyLensTheme.mutedText)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("\(AppFormatters.shortDate.string(from: transaction.date)) · \(transaction.isCredit ? "Credit" : "\(transaction.items.count) items")")
+                Text("\(AppFormatters.shortDate.string(from: transaction.date)) · \(transaction.isCredit ? "Credit" : transaction.isLiteTopUp ? "Lite top-up" : transaction.liteFundingID != nil ? "Paid from Lite" : "\(transaction.items.count) items")")
                     .font(.caption2).foregroundStyle(MoneyLensTheme.mutedText)
             }.frame(maxWidth: .infinity, alignment: .leading)
             Text(historyAmount(transaction))

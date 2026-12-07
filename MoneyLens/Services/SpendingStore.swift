@@ -273,7 +273,15 @@ final class SpendingStore: ObservableObject {
     /// Current calendar month for dashboard display
     var selectedMonth: Date { Date() }
 
-    var expenseTransactions: [SpendTransaction] { transactions.filter { !$0.isCredit } }
+    var expenseTransactions: [SpendTransaction] {
+        transactions.filter { !$0.isCredit && !$0.isLiteTopUp && !isAwaitingUPIConfirmation($0) }
+    }
+
+    func isAwaitingUPIConfirmation(_ transaction: SpendTransaction) -> Bool {
+        if let pending = transaction.upiPending { return pending }
+        guard let meta = paymentConfirmations[transaction.id.uuidString] else { return false }
+        return meta.state != .confirmed
+    }
 
     var monthlyTotal: Decimal {
         analyzer.monthlyTotal(for: expenseTransactions, containing: selectedMonth)
@@ -585,6 +593,7 @@ final class SpendingStore: ObservableObject {
         // Canonicalize ISO-8601 precision before publishing. The revision must identify
         // the same content in memory, on disk and in an exported file.
         let canonical = try SyncLedger.decode(encoded)
+        try UPILiteLedger.validate(canonical.transactions)
         let encrypted = try SecureStorageService.encrypt(encoded)
         try encrypted.write(to: Self.dataURL, options: .atomic)
         syncLedger = canonical
@@ -645,7 +654,9 @@ final class SpendingStore: ObservableObject {
         }
         next.sort { $0.date > $1.date }
         guard persistReviewedExpenses(next) else { return false }
-        if !replacing && !transaction.isCredit && transaction.source != .upiDeepLink { reconcilePendingPayments(with: transaction) }
+        if !replacing && !transaction.isCredit && !transaction.isLiteTopUp && transaction.liteFundingID == nil && transaction.source != .upiDeepLink {
+            reconcilePendingPayments(with: transaction)
+        }
         return true
     }
 
@@ -669,12 +680,14 @@ final class SpendingStore: ObservableObject {
     }
 
     func paymentQueue(includeConfirmed: Bool = true, sortByRisk: Bool = false) -> [PendingPaymentQueueItem] {
-        let queue: [PendingPaymentQueueItem] = paymentConfirmations.compactMap { key, meta -> PendingPaymentQueueItem? in
+        let queue: [PendingPaymentQueueItem] = transactions.compactMap { tx in
+            let meta: PendingPaymentMeta
+            if let pending = tx.upiPending {
+                meta = PendingPaymentMeta(createdAt: tx.date, state: pending ? .pending : .confirmed)
+            } else if let legacy = paymentConfirmations[tx.id.uuidString] {
+                meta = legacy
+            } else { return nil }
             if !includeConfirmed && meta.state == .confirmed {
-                return nil
-            }
-            guard let id = UUID(uuidString: key),
-                  let tx = transactions.first(where: { $0.id == id }) else {
                 return nil
             }
             return PendingPaymentQueueItem(
@@ -701,10 +714,16 @@ final class SpendingStore: ObservableObject {
         paymentConfirmations[id.uuidString] = meta
     }
 
-    func markPendingConfirmed(_ id: UUID) {
-        guard var meta = paymentConfirmations[id.uuidString] else { return }
+    @discardableResult
+    func markPendingConfirmed(_ id: UUID) -> Bool {
+        if var transaction = transaction(for: id), transaction.upiPending == true {
+            transaction.upiPending = false
+            return saveReviewedExpense(transaction, replacing: true)
+        }
+        guard var meta = paymentConfirmations[id.uuidString] else { return false }
         meta.state = .confirmed
         paymentConfirmations[id.uuidString] = meta
+        return true
     }
 
     func setBudget(for category: SpendCategory, amount: Decimal) {
@@ -794,7 +813,8 @@ final class SpendingStore: ObservableObject {
             items: keep.items.isEmpty ? drop.items : keep.items,
             confidence: max(keep.confidence, drop.confidence),
             receipt: keep.receipt ?? drop.receipt,
-            subcategory: keep.subcategory
+            subcategory: keep.subcategory,
+            creditKind: keep.creditKind
         )
 
         var next = transactions
@@ -1065,7 +1085,10 @@ final class SpendingStore: ObservableObject {
     }
 
     private func dedupeScore(candidate: SpendTransaction, existing: SpendTransaction) -> DedupeMatch? {
-        guard candidate.isCredit == existing.isCredit else { return nil }
+        guard candidate.creditKind == existing.creditKind,
+              !isAwaitingUPIConfirmation(candidate), !isAwaitingUPIConfirmation(existing),
+              !candidate.isLiteTopUp, !existing.isLiteTopUp,
+              candidate.liteFundingID == nil, existing.liteFundingID == nil else { return nil }
         var score = 0.0
         var reasons: [String] = []
 

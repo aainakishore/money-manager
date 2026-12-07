@@ -113,8 +113,13 @@ public struct SpendTransaction: Codable, Hashable, Identifiable {
     public var receipt: ReceiptEvidence?
     public var subcategory: String?
     public var creditKind: CreditKind?
+    public var liteTopUp: Bool?
+    public var liteFundingID: UUID?
+    public var upiPending: Bool?
 
     public var isCredit: Bool { creditKind != nil }
+    public var isLiteTopUp: Bool { liteTopUp == true }
+    public var bankDebit: Decimal { isCredit || liteFundingID != nil || upiPending == true ? 0 : amount }
 
     public init(
         id: UUID = UUID(),
@@ -146,6 +151,42 @@ public struct SpendTransaction: Codable, Hashable, Identifiable {
         self.receipt = receipt
         self.subcategory = subcategory
         self.creditKind = creditKind
+    }
+}
+
+enum UPILiteLedger {
+    static func remaining(for topUp: SpendTransaction, in rows: [SpendTransaction], excluding id: UUID? = nil) -> Decimal {
+        rows.filter { $0.id != id && $0.liteFundingID == topUp.id }
+            .reduce(topUp.amount) { $0 - $1.amount }
+    }
+
+    static func validate(_ rows: [SpendTransaction]) throws {
+        let topUps = Dictionary(grouping: rows.filter(\.isLiteTopUp), by: \.id)
+        var available: [UUID: Decimal] = [:]
+        for (id, matches) in topUps {
+            guard matches.count == 1, let topUp = matches.first,
+                  !topUp.isCredit, topUp.liteFundingID == nil, topUp.amount > 0,
+                  topUp.currencyCode == "INR" else { throw Failure.invalidTopUp }
+            available[id] = topUp.amount
+        }
+        for row in rows {
+            guard let id = row.liteFundingID else { continue }
+            guard let topUp = topUps[id]?.first, row.date >= topUp.date,
+                  !row.isCredit, row.currencyCode == "INR", row.amount > 0 else { throw Failure.missingTopUp }
+            guard let balance = available[id], balance >= row.amount else { throw Failure.insufficientFunds }
+            available[id] = balance - row.amount
+        }
+    }
+
+    enum Failure: LocalizedError {
+        case invalidTopUp, missingTopUp, insufficientFunds
+        var errorDescription: String? {
+            switch self {
+            case .invalidTopUp: return "A UPI Lite top-up must be a positive bank debit in rupees."
+            case .missingTopUp: return "A Lite payment needs an existing top-up dated on or before the payment. Reassign linked payments before removing the top-up."
+            case .insufficientFunds: return "The linked purchases exceed the amount loaded in this UPI Lite top-up."
+            }
+        }
     }
 }
 

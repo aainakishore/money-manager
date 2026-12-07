@@ -15,6 +15,18 @@ struct TransactionDetailView: View {
     var body: some View {
         MoneyLensScreen {
             VStack(alignment: .leading, spacing: 12) {
+                if store.isAwaitingUPIConfirmation(current) {
+                    MoneyLensCard {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Awaiting UPI confirmation").font(.headline)
+                            Text("If your UPI app shows success, mark this payment paid.").font(.footnote)
+                            Button("Mark paid") {
+                                if store.markPendingConfirmed(current.id) { dismiss() }
+                                else { storageError = true }
+                            }.buttonStyle(PrimaryMoneyLensButtonStyle())
+                        }
+                    }
+                }
                 MerchantIconEditor(merchant: current.merchant, category: current.category)
                 ExpenseEditor(transaction: current, requireDateConfirmation: false) { updated in
                     if store.saveReviewedExpense(updated, replacing: true) { dismiss() }
@@ -53,6 +65,7 @@ struct TransactionDetailView: View {
 
 /// Shared review UI. Draft changes remain local until the user explicitly saves.
 struct ExpenseEditor: View {
+    @EnvironmentObject private var store: SpendingStore
     @State private var draft: SpendTransaction
     @State private var confirmedDate: Bool
     @State private var showMismatch = false
@@ -68,6 +81,25 @@ struct ExpenseEditor: View {
     }
 
     private var subtotal: Decimal { draft.items.reduce(.zero) { $0 + $1.total } }
+    private var topUps: [SpendTransaction] {
+        store.transactions.filter { $0.isLiteTopUp && $0.id != draft.id &&
+            ($0.id == draft.liteFundingID || ($0.date <= draft.date && remaining($0) > 0)) }
+    }
+
+    private func remaining(_ topUp: SpendTransaction) -> Decimal {
+        UPILiteLedger.remaining(for: topUp, in: store.transactions, excluding: draft.id)
+    }
+
+    private var transactionType: Binding<String> {
+        Binding {
+            draft.creditKind?.rawValue ?? (draft.isLiteTopUp ? "UPI Lite top-up" : "Debit / expense")
+        } set: { value in
+            draft.creditKind = CreditKind(rawValue: value)
+            draft.liteTopUp = value == "UPI Lite top-up" ? true : nil
+            if draft.isCredit || draft.isLiteTopUp { draft.liteFundingID = nil }
+        }
+    }
+
     private var valid: Bool {
         !draft.merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !draft.merchant.lowercased().hasPrefix("unknown") &&
@@ -80,24 +112,40 @@ struct ExpenseEditor: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Transaction details").font(.headline)
                 if draft.source == .manual && draft.receipt == nil && draft.items.isEmpty {
-                    Picker("Transaction type", selection: $draft.creditKind) {
-                        Text("Debit / expense").tag(nil as CreditKind?)
+                    Picker("Transaction type", selection: transactionType) {
+                        Text("Debit / expense").tag("Debit / expense")
+                        Text("UPI Lite top-up").tag("UPI Lite top-up")
                         ForEach(CreditKind.allCases, id: \.self) { kind in
-                            Text(kind.rawValue).tag(Optional(kind))
+                            Text(kind.rawValue).tag(kind.rawValue)
                         }
                     }
                 }
-                Text(draft.isCredit ? "Received from" : "Merchant").font(.subheadline.weight(.medium)).foregroundStyle(MoneyLensTheme.mutedText)
-                TextField(draft.isCredit ? "Payer or merchant name" : "Merchant name", text: $draft.merchant).moneyLensField().focused($editingField)
+                Text(draft.isCredit ? "Received from" : draft.isLiteTopUp ? "Bank or wallet label" : "Merchant").font(.subheadline.weight(.medium)).foregroundStyle(MoneyLensTheme.mutedText)
+                TextField(draft.isCredit ? "Payer or merchant name" : draft.isLiteTopUp ? "e.g. UPI Lite" : "Merchant name", text: $draft.merchant).moneyLensField().focused($editingField)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Transaction date").font(.subheadline.weight(.medium)).foregroundStyle(MoneyLensTheme.mutedText)
                     DatePicker("Transaction date", selection: $draft.date, displayedComponents: .date)
                         .labelsHidden().datePickerStyle(.compact)
                 }
                 Toggle("Transaction date is correct", isOn: $confirmedDate)
-                Text(draft.isCredit ? "Amount received (₹)" : "Actual amount paid (₹)").font(.subheadline)
+                Text(draft.isCredit ? "Amount received (₹)" : draft.isLiteTopUp ? "Amount loaded (₹)" : "Actual amount paid (₹)").font(.subheadline)
                 TextField("Amount", value: $draft.amount, format: .number).keyboardType(.decimalPad).moneyLensField().focused($editingField)
-                if !draft.isCredit {
+                if draft.isLiteTopUp {
+                    Text("Recorded as a bank debit. Purchases funded by this balance count toward spending when you make them.").font(.footnote)
+                }
+                if !draft.isCredit && !draft.isLiteTopUp {
+                    if !topUps.isEmpty {
+                        Picker("Paid from", selection: $draft.liteFundingID) {
+                            Text("Bank / other").tag(nil as UUID?)
+                            ForEach(topUps) { topUp in
+                                Text("\(topUp.merchant) · \(AppFormatters.shortDate.string(from: topUp.date)) · \(AppFormatters.currency(remaining(topUp))) left")
+                                    .tag(Optional(topUp.id))
+                            }
+                        }
+                        if draft.liteFundingID != nil {
+                            Text("Linked to a UPI Lite top-up. No new bank debit.").font(.footnote)
+                        }
+                    }
                     IndiaCategorySelector(category: $draft.category, subcategory: $draft.subcategory)
                     if let evidence = draft.receipt {
                         DisclosureGroup("Extracted receipt evidence") {
@@ -184,7 +232,7 @@ struct ExpenseEditor: View {
         guard valid else { return }
         var updated = draft
         updated.merchant = draft.merchant.trimmingCharacters(in: .whitespacesAndNewlines)
-        if updated.isCredit {
+        if updated.isCredit || updated.isLiteTopUp {
             updated.category = .other
             updated.subcategory = nil
         }

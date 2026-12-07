@@ -5,6 +5,38 @@ import XCTest
 final class PortableBackupTests: XCTestCase {
     private let passphrase = "test-passphrase-2026"
 
+    func testUPIHandoffDoesNotCountAsDebitBeforeConfirmation() throws {
+        var payment = SampleData.transactions[0]
+        payment.source = .upiDeepLink
+        payment.upiPending = true
+        let ledger = SyncLedger.bootstrap([payment])
+        let pending = try XCTUnwrap(SyncLedger.decode(ledger.encoded()).transactions.first)
+        XCTAssertEqual(pending.bankDebit, 0)
+        payment.upiPending = false
+        let confirmed = try SyncLedger.decode(ledger.updating([payment]).encoded()).transactions
+        XCTAssertEqual(confirmed.map(\.id), [payment.id])
+        XCTAssertEqual(confirmed.first?.bankDebit, payment.amount)
+    }
+
+    func testLiteTopUpAndPurchaseCountOnce() throws {
+        var topUp = SampleData.transactions[0]
+        topUp.amount = 2000
+        topUp.items = []
+        topUp.liteTopUp = true
+        var cab = SampleData.transactions[1]
+        cab.date = topUp.date.addingTimeInterval(5 * 86400)
+        cab.amount = 300
+        cab.items = []
+        cab.liteFundingID = topUp.id
+        let ledger = try SyncLedger.decode(SyncLedger.bootstrap([topUp, cab]).encoded())
+        try UPILiteLedger.validate(ledger.transactions)
+        XCTAssertEqual(UPILiteLedger.remaining(for: topUp, in: ledger.transactions), 1700)
+        XCTAssertEqual(ledger.transactions.reduce(0) { $0 + $1.bankDebit }, 2000)
+        XCTAssertThrowsError(try UPILiteLedger.validate([cab]))
+        cab.amount = 2001
+        XCTAssertThrowsError(try UPILiteLedger.validate([topUp, cab]))
+    }
+
     func testHouseholdSplitAcrossIncomeChanges() throws {
         var plan = HouseholdPlan()
         plan.costs = [HouseholdCost(name: "Shared", amount: 100000)]

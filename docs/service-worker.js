@@ -1,4 +1,4 @@
-const CACHE_NAME = "money-lens-42f98159c706";
+const CACHE_NAME = "money-lens-c7ed4fcb8aec";
 const ASSETS = [
   "./",
   "./index.html",
