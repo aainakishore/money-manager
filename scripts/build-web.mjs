@@ -5,12 +5,14 @@ import { createHash } from "node:crypto";
 const root = process.cwd();
 const webDir = path.join(root, "web");
 const outputs = ["dist", "docs"];
+const qrModule = path.join(root, "node_modules", "jsqr");
 
 const cacheInputs = ["app.js", "styles.css", "index.html", "manifest.webmanifest", "service-worker.js"];
 const hash = createHash("sha256");
 for (const file of cacheInputs) {
   hash.update(await readFile(path.join(webDir, file), "utf8"));
 }
+hash.update(await readFile(path.join(qrModule, "dist", "jsQR.js")));
 const cacheName = `money-lens-${hash.digest("hex").slice(0, 12)}`;
 
 for (const output of outputs) {
@@ -18,6 +20,10 @@ for (const output of outputs) {
   await rm(target, { recursive: true, force: true });
   await mkdir(target, { recursive: true });
   await cp(webDir, target, { recursive: true });
+  const vendor = path.join(target, "vendor");
+  await mkdir(vendor, { recursive: true });
+  await cp(path.join(qrModule, "dist", "jsQR.js"), path.join(vendor, "jsQR.js"));
+  await cp(path.join(qrModule, "LICENSE"), path.join(vendor, "jsQR-LICENSE.txt"));
 
   // Stamp a deterministic cache key into the copied service worker to avoid manual bumps.
   const swPath = path.join(target, "service-worker.js");

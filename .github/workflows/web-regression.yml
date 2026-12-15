@@ -15,6 +15,7 @@ jobs:
         with:
           node-version: 20
       - run: node --check web/app.js
+      - run: npm ci
       - run: npm test
       - run: npm run build
 
@@ -27,4 +28,5 @@ jobs:
           node-version: 20
       - run: npm install --no-save --package-lock=false playwright@1.51.1
       - run: npx playwright install --with-deps webkit
+      - run: npm run build
       - run: node tests/mobile-webkit.mjs

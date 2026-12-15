@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 import { webkit } from "playwright";
-const root=resolve("web");
+const root=resolve("dist");
 const types={".html":"text/html",".js":"text/javascript",".css":"text/css",".json":"application/json",".webmanifest":"application/manifest+json",".png":"image/png"};
 const server=createServer(async(req,res)=>{
  try{
@@ -43,6 +43,9 @@ try{
   await page.locator("[data-merchant]").fill("Long merchant name for a compact display");
   await page.locator("[data-date]").fill("2026-11-28");
   await page.locator("[data-amount]").fill("123.45");
+  await page.reload();
+  assert.equal(await page.locator("#import.active [data-merchant]").inputValue(),"Long merchant name for a compact display");
+  assert.equal(await page.locator("#import.active [data-amount]").inputValue(),"123.45");
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),width+"px editor overflow");
   await page.locator("[data-expense-mode=import] button[type=submit]").click();
   await page.waitForSelector("#orders.active");
@@ -57,7 +60,23 @@ try{
   await page.getByRole("button",{name:"Save credit"}).click();
   assert.equal(await page.locator("#orderTotal").textContent(),"₹123.45");
   assert.equal(await page.locator("#creditTotal").textContent(),"₹25");
+  await page.locator(".expense-tools summary").click();
+  await page.locator("#manualLite").click();
+  await page.locator("#import.active [data-amount]").fill("2000");
+  await page.getByRole("button",{name:"Save top-up"}).click();
+  await page.locator("#manualOrder").click();
+  await page.locator("#import.active [data-merchant]").fill("Cab ride");
+  await page.locator("#import.active [data-amount]").fill("300");
+  await page.locator("#import.active [data-lite-funding]").selectOption({index:1});
+  await page.getByRole("button",{name:"Save expense"}).click();
+  assert.equal(await page.locator("#orderTotal").textContent(),"₹2,123.45");
+  assert.ok(await page.locator("#orders.active").getByText("Paid from UPI Lite",{exact:true}).isVisible());
   await page.locator('[data-tab="dashboard"]').click();
+  await page.locator("#dashboard [data-scan-pay]").click();
+  await page.locator("[data-pay-input]").fill("upi://pay?pa=shop@bank&pn=Shop&am=150");
+  assert.equal(await page.locator("[data-pay-amount]").inputValue(),"150");
+  assert.equal(await page.locator("[data-payee]").textContent(),"Shop · shop@bank");
+  await page.locator("[data-pay-close]").click();
   await page.getByRole("button",{name:"Household plan"}).click();
   await page.locator('[data-path="people.0.income"]').fill("80000");
   await page.locator('[data-path="people.1.income"]').fill("200000");

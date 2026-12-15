@@ -585,6 +585,28 @@ textarea,input,select {font-size:16px;}
 .expense-editor label {display:grid;gap:5px;font-size:13px;color:var(--text);min-width:0;}
 .expense-editor input,.expense-editor select,#orderSearch {width:100%;min-width:0;padding:10px;border:1px solid var(--border);border-radius:7px;background:#161b25;color:var(--text);font-size:16px;min-height:44px;}
 .expense-fields,.expense-item {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+.upi-dialog {
+  box-sizing: border-box;
+  width: min(92vw, 460px);
+  max-height: 86dvh;
+  padding: 16px;
+  overflow: auto;
+  border: 1px solid #426054;
+  border-radius: 16px;
+  background: #1c231f;
+  color: #f0f2f5;
+}
+.upi-dialog::backdrop { background: #000a; }
+.upi-dialog:not([open]) { display: none; }
+.upi-dialog video:not([hidden]) {
+  width: 100%;
+  max-height: 36dvh;
+  background: #101512;
+  border-radius: 10px;
+  object-fit: contain;
+}
+.upi-dialog label { display: grid; gap: 5px; overflow-wrap: anywhere; }
+.upi-dialog [data-payee] { overflow-wrap: anywhere; }
 .expense-item {border-top:1px solid var(--border);padding:12px 0;}
 .expense-item label:first-child {grid-column:1/-1;}
 .expense-editor .primary,.expense-editor .secondary {min-height:44px;}

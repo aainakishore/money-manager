@@ -5,10 +5,28 @@ import {readFileSync} from "node:fs";
 import {randomUUID, webcrypto} from "node:crypto";
 import {TextEncoder, TextDecoder} from "node:util";
 const storage=new Map();
-const ctx=vm.createContext({crypto:{randomUUID,subtle:webcrypto.subtle,getRandomValues:webcrypto.getRandomValues.bind(webcrypto)},TextEncoder,TextDecoder,localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},alert:()=>{},console});
+const ctx=vm.createContext({crypto:{randomUUID,subtle:webcrypto.subtle,getRandomValues:webcrypto.getRandomValues.bind(webcrypto)},URL,URLSearchParams,TextEncoder,TextDecoder,localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},alert:()=>{},console});
 const source=readFileSync(new URL("../web/app.js",import.meta.url),"utf8").replace(/\brender\(\);\s*$/,"");
 vm.runInContext(source,ctx);
 const run=s=>vm.runInContext(s,ctx);
+test("UPI handoff accepts recipient IDs and preserves fixed QR payment details",()=>{
+ const url=new URL(run('paymentHandoff(parsePaymentQR("shop@bank"), 125.50, "gpay")'));
+ assert.equal(url.protocol,"gpay:");
+ assert.equal(url.searchParams.get("pa"),"shop@bank");
+ assert.equal(url.searchParams.get("am"),"125.50");
+ assert.equal(run('paymentHandoff(parsePaymentQR("upi://pay?pa=shop@bank&am=300&sign=abc%2B123"), 300, "upi")'),
+   "upi://pay?pa=shop@bank&am=300&sign=abc%2B123");
+ assert.equal(run('paymentHandoff(parsePaymentQR("upi://pay?pa=shop@bank&am=300"), 350, "upi")'),null);
+ assert.equal(run('parsePaymentQR("https://example.com/?pa=shop@bank")'),null);
+ assert.equal(run('parsePaymentQR("upi://pay?pa=a@bank&pa=b@bank")'),null);
+});
+
+test("Lite payments require a valid top-up and cannot overspend it",()=>{
+ const setup='const top={id:"a",liteTopUp:true,amount:2000,date:"2026-12-15"}; const ride={id:"b",liteFundingID:"a",amount:300,date:"2026-12-20"};';
+ assert.doesNotThrow(()=>run('{'+setup+'validateLiteBalances([top,ride]);}'));
+ assert.throws(()=>run('{'+setup+'validateLiteBalances([ride]);}'),/without a valid top-up/);
+ assert.throws(()=>run('{'+setup+'ride.amount=2001;validateLiteBalances([top,ride]);}'),/enough balance/);
+});
 test("retailer, date, line total, no double multiplication",()=>{
  const tx=run('parseReceipt("DMart\\n28 Nov 2026\\nPersimmon 500 g x2 Rs 100\\nGrand Total Rs 100")');
  assert.equal(tx.merchant,"DMart");assert.equal(tx.date,"2026-11-28");assert.equal(tx.amount,100);assert.equal(tx.items[0].price,100);assert.equal(tx.items[0].quantity,2);assert.equal(tx.items[0].category,"Groceries");

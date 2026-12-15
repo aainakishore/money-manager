@@ -377,6 +377,11 @@ function applyBrowserLedger(ledger){
 
 function validateLiteBalances(rows) {
   const topUps = new Map(rows.filter(tx => tx.liteTopUp).map(tx => [syncID(tx.id), {tx, remaining:Math.round(tx.amount * 100)}]));
+  for (const {tx} of topUps.values()) {
+    if (!validMoney(tx.amount) || tx.amount <= 0 || tx.creditKind || tx.liteFundingID || tx.upiPending) {
+      throw Error("A UPI Lite top-up must be a positive debit in rupees.");
+    }
+  }
   for (const tx of rows) {
     if (!tx.liteFundingID) continue;
     const funding = topUps.get(syncID(tx.liteFundingID));
@@ -423,12 +428,45 @@ function showSyncDialog(){
 }
 
 // ─── State ────────────────────────────────────────────────────────────────────
+const draftStorageKey = "moneylens.import-draft.v1";
+const restoredDraft = readImportDraft();
 const state = {
-  tab: "dashboard",
-  receiptText: "",
-  parsed: null,
+  tab: restoredDraft ? "import" : "dashboard",
+  receiptText: restoredDraft?.receiptText ?? "",
+  parsed: restoredDraft?.transaction ?? null,
   transactions: loadTransactions()
 };
+
+// A save may have succeeded immediately before the page closed.
+if (state.parsed && state.transactions.some(tx => tx.id === state.parsed.id)) {
+  state.parsed = null;
+  state.receiptText = "";
+  state.tab = "orders";
+  persistImportDraft();
+}
+
+function readImportDraft() {
+  try {
+    const draft = JSON.parse(localStorage.getItem(draftStorageKey));
+    const tx = draft?.transaction;
+    if (typeof draft?.receiptText !== "string" ||
+        (tx !== null && (!tx || !syncUUID(tx.id) || !Array.isArray(tx.items)))) return null;
+    return draft.receiptText || tx ? draft : null;
+  } catch { return null; }
+}
+
+function persistImportDraft() {
+  try {
+    if (state.parsed || state.receiptText) {
+      localStorage.setItem(draftStorageKey, JSON.stringify({transaction:state.parsed, receiptText:state.receiptText}));
+    } else {
+      localStorage.removeItem(draftStorageKey);
+    }
+  } catch {
+    const status = globalThis.document?.getElementById("draftStatus");
+    if (status) status.textContent = "Draft recovery is unavailable while device storage is blocked or full.";
+  }
+}
 
 // ─── Persistence ──────────────────────────────────────────────────────────────
 function uid() { return crypto.randomUUID(); }
@@ -826,7 +864,7 @@ function transactionRow(tx, showDelete = false) {
       <div class="tx-icon" style="background:${color}22;color:${color};font-size:17px;line-height:1">${merchantIconMarkup(tx.merchant,emoji)}</div>
       <div class="tx-meta">
         <strong>${esc(tx.merchant||"Unconfirmed merchant")}</strong>
-        <span class="tx-category">${esc(tx.creditKind || (tx.upiPending ? "UPI · Awaiting confirmation" : tx.liteTopUp ? "UPI Lite top-up" : tx.liteFundingID ? "Paid from UPI Lite" : tx.subcategory || meta.name))}</span><span class="tx-date">${esc(tx.date||"Date needs confirmation")} · ${(tx.items || []).length} items</span>
+        <span class="tx-category">${esc(tx.creditKind || (tx.upiPending ? "UPI · Awaiting confirmation" : tx.liteTopUp ? "UPI Lite top-up" : tx.liteFundingID ? "Paid from UPI Lite" : tx.subcategory || meta.name))}</span><span class="tx-date">${esc(tx.date||"Date needs confirmation")} · ${tx.liteTopUp ? fmt(liteRemaining(tx)) + " left" : (tx.items || []).length + " items"}</span>
       </div>
       <div class="tx-amount">${tx.creditKind ? "+" : tx.liteFundingID || tx.upiPending ? "" : "−"}${fmt(tx.amount)}</div>
       ${showDelete ? `<button data-delete="${esc(tx.id)}" aria-label="Delete expense" class="tx-delete">✕</button>` : ""}
@@ -1144,13 +1182,209 @@ function showAddCategoryModal() {
 // ─── Dashboard ────────────────────────────────────────────────────────────────
 function spendingRows() { return state.transactions.filter(tx => !tx.creditKind && !tx.liteTopUp && !tx.upiPending); }
 
+function parseRupees(text) {
+  const value = String(text).trim();
+  if (!/^\d+(?:[.,]\d{0,2})?$/.test(value)) return null;
+  const amount = Number(value.replace(",", "."));
+  return validMoney(amount) ? amount : null;
+}
+
+function liteRemaining(topUp, editingID) {
+  const used = state.transactions.filter(tx => tx.id !== editingID && tx.liteFundingID === topUp.id)
+    .reduce((sum, tx) => sum + Math.round(tx.amount * 100), 0);
+  return (Math.round(topUp.amount * 100) - used) / 100;
+}
+
+function liteFundingField(tx) {
+  const topUps = state.transactions.filter(row => row.liteTopUp && row.id !== tx.id &&
+    (row.id === tx.liteFundingID || liteRemaining(row, tx.id) > 0));
+  if (!topUps.length) return "";
+  return `<label>Paid from<select data-lite-funding>
+    <option value="">Bank / other</option>
+    ${topUps.map(row => `<option value="${esc(row.id)}" ${row.id===tx.liteFundingID?"selected":""}>${esc(row.merchant)} · ${esc(row.date)} · ${fmt(liteRemaining(row,tx.id))} left</option>`).join("")}
+    </select></label>`;
+}
+
+function liteTopUpEditor(tx, mode) {
+  return `<form class="expense-editor" data-expense-mode="${mode}" data-expense-id="${esc(tx.id)}" data-lite-topup>
+    <div class="expense-fields">
+      <label>Bank or wallet label<input data-merchant value="${esc(tx.merchant)}" required></label>
+      <label>Top-up date<input data-date type="date" value="${esc(tx.date)}" required></label>
+      <label>Amount loaded ₹<input data-amount inputmode="decimal" value="${esc(tx.draftAmount ?? (tx.amount || ""))}" required></label>
+    </div>
+    <p>History records this as a debit. Purchases funded by it count as spending when they happen.</p>
+    <button class="primary" type="submit">Save top-up</button></form>`;
+}
+
+function pendingPaymentActions(tx) {
+  if (!tx.upiPending) return "";
+  return `<div class="actions">
+    <button class="secondary" data-pay-confirm="${esc(tx.id)}">Mark paid</button>
+    <button class="secondary" data-pay-discard="${esc(tx.id)}">Discard pending</button>
+  </div>`;
+}
+
+function parsePaymentQR(input) {
+  const raw = input.trim();
+  const isAddress = value => /^[a-z0-9._-]+@[a-z0-9._-]+$/i.test(value);
+  if (isAddress(raw)) return {query:new URLSearchParams({pa:raw}), address:raw, name:raw, amount:null};
+  let url;
+  try { url = new URL(raw); } catch { return null; }
+  if (url.protocol !== "upi:" || url.hostname !== "pay" || !["", "/"].includes(url.pathname) ||
+      url.username || url.password || url.port || url.hash) return null;
+  const query = url.searchParams;
+  if (["pa","am","cu","sign"].some(key => query.getAll(key).length > 1)) return null;
+  const address = query.get("pa") || "";
+  const amount = query.has("am") ? parseRupees(query.get("am")) : null;
+  if (!isAddress(address) || (query.has("am") && (!amount || query.get("am").includes(","))) ||
+      (query.has("cu") && query.get("cu") !== "INR")) return null;
+  return {query, address, name:query.get("pn")?.trim() || address, amount, originalQuery:url.search};
+}
+
+function paymentHandoff(payment, amount, app) {
+  if (!payment || !validMoney(amount) || amount <= 0 ||
+      (payment.amount !== null && payment.amount !== amount)) return null;
+  const scheme = app === "gpay" ? "gpay://upi/pay" : "upi://pay";
+  if (payment.query.has("sign")) {
+    return payment.amount === null ? null : scheme + payment.originalQuery;
+  }
+  const query = new URLSearchParams(payment.query);
+  if (!query.has("am")) query.set("am",amount.toFixed(2));
+  if (!query.get("pn")?.trim()) query.set("pn",payment.address);
+  if (!query.has("cu")) query.set("cu","INR");
+  if (!query.get("tr")) query.set("tr",uid().replaceAll("-",""));
+  return scheme + "?" + query.toString().replaceAll("+","%20");
+}
+
+function showScanPay() {
+  const dialog = document.createElement("dialog");
+  dialog.className = "expense-editor upi-dialog";
+  dialog.innerHTML = `<h2>Scan and Pay</h2>
+    <div class="actions">
+      <button type="button" class="secondary" data-camera>Scan with camera</button>
+      <label class="secondary file-button">Choose QR photo<input type="file" data-qr-file accept="image/*"></label>
+    </div>
+    <video hidden playsinline muted aria-label="UPI QR camera preview"></video>
+    <form class="expense-editor">
+      <label>Recipient UPI ID or payment link<input data-pay-input required autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="shop@bank"></label>
+      <p data-payee></p>
+      <label>Amount ₹<input data-pay-amount inputmode="decimal" required></label>
+      <label>Open in<select data-pay-app><option value="gpay">Google Pay</option><option value="upi">Compatible UPI app</option></select></label>
+      <p class="eyebrow">Review the recipient and final amount in your UPI app. Return here to mark the payment paid.</p>
+      <button type="submit" class="primary">Continue to UPI app</button>
+    </form>
+    <p role="status" data-pay-status></p>
+    <button type="button" class="secondary" data-pay-close>Close</button>`;
+  document.body.append(dialog);
+  const field = name => dialog.querySelector("[data-" + name + "]");
+  const video = dialog.querySelector("video");
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d", {willReadFrequently:true});
+  const status = message => { field("pay-status").textContent = message; };
+  let stream, timer, scanRequest = 0, payment;
+  function stopCamera() {
+    scanRequest++;
+    clearInterval(timer);
+    stream?.getTracks().forEach(track => track.stop());
+    stream = undefined;
+    video.srcObject = null;
+    video.hidden = true;
+  }
+  function decode(source, width, height) {
+    const scale = Math.min(1, 720 / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    context.drawImage(source,0,0,canvas.width,canvas.height);
+    const pixels = context.getImageData(0,0,canvas.width,canvas.height);
+    return window.jsQR(pixels.data,pixels.width,pixels.height)?.data;
+  }
+  function updatePreview() {
+    payment = parsePaymentQR(field("pay-input").value);
+    field("payee").textContent = payment ? payment.name + (payment.name === payment.address ? "" : " · " + payment.address) : "";
+    field("pay-amount").readOnly = payment?.amount != null;
+    field("pay-amount").value = payment?.amount ?? "";
+  }
+  function acceptCode(code) {
+    if (!code || !parsePaymentQR(code)) return false;
+    field("pay-input").value = code;
+    updatePreview();
+    stopCamera();
+    status("UPI QR found. Review the details.");
+    return true;
+  }
+  field("pay-input").addEventListener("input",updatePreview);
+  field("camera").onclick = async () => {
+    stopCamera();
+    const request = scanRequest;
+    status("Opening camera…");
+    try {
+      const camera = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+      if (request !== scanRequest || !dialog.open || document.hidden) { camera.getTracks().forEach(track => track.stop()); return; }
+      stream = camera;
+      if (!window.jsQR) await loadScript("./vendor/jsQR.js");
+      if (request !== scanRequest) return;
+      video.srcObject = stream;
+      video.hidden = false;
+      await video.play();
+      if (request !== scanRequest) return;
+      status("Point the camera at a UPI QR code.");
+      timer = setInterval(() => {
+        if (video.readyState >= 2) acceptCode(decode(video,video.videoWidth,video.videoHeight));
+      },220);
+    } catch {
+      if (request !== scanRequest) return;
+      stopCamera();
+      status("Camera unavailable. Check permission, choose a QR photo, or enter the UPI ID.");
+    }
+  };
+  field("qr-file").onchange = async () => {
+    const file = field("qr-file").files[0];
+    if (!file) return;
+    stopCamera();
+    const imageURL = URL.createObjectURL(file);
+    try {
+      if (!window.jsQR) await loadScript("./vendor/jsQR.js");
+      const image = new Image();
+      image.src = imageURL;
+      await image.decode();
+      if (dialog.open && !acceptCode(decode(image,image.naturalWidth,image.naturalHeight))) status("No valid UPI QR found in that photo.");
+    } catch { status("Could not read that photo. Try a clear QR image."); }
+    finally { URL.revokeObjectURL(imageURL); }
+  };
+  function onHide() { if (document.hidden) stopCamera(); }
+  document.addEventListener("visibilitychange",onHide);
+  field("pay-close").onclick = () => dialog.close();
+  dialog.onclose = () => {
+    stopCamera();
+    document.removeEventListener("visibilitychange",onHide);
+    dialog.remove();
+  };
+  dialog.querySelector("form").onsubmit = event => {
+    event.preventDefault();
+    const amount = parseRupees(field("pay-amount").value);
+    const app = field("pay-app").value;
+    const url = paymentHandoff(payment, amount, app);
+    if (!url) { status("Check the recipient and amount. For a signed QR without an amount, scan it in your UPI app."); return; }
+    const transaction = {id:uid(),merchant:payment.name,date:localDate(),amount,category:inferCategory(payment.name),
+      items:[],source:"upiDeepLink",paymentApp:app === "gpay" ? "Google Pay" : "UPI",upiPending:true};
+    try { persistBrowserTransactions([transaction,...state.transactions]); }
+    catch (error) { status("Could not save the pending entry. " + error.message); return; }
+    stopCamera();
+    dialog.close();
+    state.tab = "orders";
+    render();
+    window.location.href = url;
+  };
+  dialog.showModal();
+}
+
 function creditEditor(tx, mode) {
   const kinds = ["Salary", "Refund", "Other credit"];
   return `<form class="expense-editor" data-expense-mode="${mode}" data-expense-id="${esc(tx.id)}">
     <div class="expense-fields"><label>Credit type<select data-credit>${kinds.map(k => `<option ${k===tx.creditKind?"selected":""}>${k}</option>`).join("")}</select></label>
     <label>Received from<input data-merchant required value="${esc(tx.merchant)}"></label>
     <label>Date received<input data-date type="date" required value="${esc(tx.date)}"></label>
-    <label>Amount received ₹<input data-amount type="number" min=".01" step=".01" required value="${esc(tx.amount||"")}"></label></div>
+    <label>Amount received ₹<input data-amount type="number" min=".01" step=".01" required value="${esc(tx.draftAmount ?? (tx.amount||""))}"></label></div>
     <button class="primary">Save credit</button></form>`;
 }
 
@@ -1222,7 +1456,7 @@ function dashboard() {
   return `
     <div class="eyebrow">All-time spending</div>
     <div class="hero-row"><div class="total">${fmt(total)}</div><div class="pill">${ordersCount} orders</div></div>
-    <button class="secondary" data-tab="household">Household plan</button>
+    <button class="primary" data-scan-pay>Scan and Pay</button> <button class="secondary" data-tab="household">Household plan</button>
     <div class="metrics">
       <div class="metric"><strong>${ordersCount}</strong><span>Orders</span></div>
       <div class="metric"><strong>${new Set(spendingRows().map(tx => tx.merchant)).size}</strong><span>Merchants</span></div>
@@ -1269,7 +1503,7 @@ function expenseMatches(tx, filters={}){
 }
 function orders(){
  return '<div class="expenses-heading"><h1 class="screen-title">History</h1><p class="page-subtitle">Your debits and credits</p></div>'+
- '<div class="expense-toolbar"><button class="primary" id="manualOrder">+ Expense</button><button class="secondary" id="manualCredit">+ Credit</button><details class="expense-tools"><summary>Tools <span aria-hidden="true">⌄</span></summary><div class="expense-tool-menu"><button class="secondary" id="merchantIconsBtn">Merchant icons</button><button class="secondary" id="syncBtn">Encrypted sync</button><button class="secondary" id="addCategoryBtn">Create custom category</button></div></details></div>'+
+ '<div class="expense-toolbar"><button class="primary" id="manualOrder">+ Expense</button><button class="secondary" id="manualCredit">+ Credit</button><details class="expense-tools"><summary>Tools <span aria-hidden="true">⌄</span></summary><div class="expense-tool-menu"><button class="secondary" id="manualLite">+ UPI Lite top-up</button><button class="secondary" data-scan-pay>Scan and Pay</button><button class="secondary" id="merchantIconsBtn">Merchant icons</button><button class="secondary" id="syncBtn">Encrypted sync</button><button class="secondary" id="addCategoryBtn">Create custom category</button></div></details></div>'+
  '<section class="card order-filters"><label class="order-search-label">Search expenses<input id="orderSearch" type="search" placeholder="Merchant, item or invoice" autocomplete="off"></label>'+
  '<details id="orderFilterDetails" class="filter-details"><summary>Filters &amp; sorting <span id="orderFilterCount" class="filter-count" hidden></span></summary>'+
  '<div class="filter-grid"><label class="filter-category">Category<select id="orderCategory"><option value="">All categories</option>'+categoryOptions("")+'</select></label>'+
@@ -1278,7 +1512,7 @@ function orders(){
  '<button class="secondary filter-clear" id="clearOrderFilters">Clear filters</button></div></details></section>'+
  '<section class="order-summary" id="orderSummary" role="status"><div><span class="summary-label">Matching transactions</span><strong id="orderCount">0 expenses</strong></div><div class="summary-total"><span class="summary-label">Debits</span><strong id="orderTotal">'+fmt(0)+'</strong><span class="summary-label">Credits</span><strong id="creditTotal"></strong></div></section>'+
  '<section class="card order-results" id="orderResults">'+
- [...state.transactions].sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(tx=>'<div class="order-entry" data-tx-id="'+esc(tx.id)+'">'+transactionRow(tx,true)+'<div id="edit-'+esc(tx.id)+'" hidden></div></div>').join("")+
+ [...state.transactions].sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(tx=>'<div class="order-entry" data-tx-id="'+esc(tx.id)+'">'+transactionRow(tx,true)+pendingPaymentActions(tx)+'<div id="edit-'+esc(tx.id)+'" hidden></div></div>').join("")+
  '<div id="noOrderResults" class="expense-empty" hidden><span class="empty-symbol" aria-hidden="true">＋</span><h2 id="emptyTitle">No transactions yet</h2><p id="emptyDescription">Add your first purchase or import a receipt to get started.</p><button class="secondary" id="emptyAddExpense">Add first expense</button></div></section>';
 }
 function filterOrders(){
@@ -1335,7 +1569,7 @@ function showMerchantIcons(){
 function importScreen() {
   return `
     <h1 class="screen-title">Import receipt</h1>
-    <section class="card">
+    ${state.parsed ? "" : `<section class="card">
       <label class="eyebrow" for="receiptText">Paste order text from Amazon, Swiggy, Blinkit…</label>
       <textarea id="receiptText" aria-label="Order text"
         placeholder="Paste order text from Amazon, Swiggy, Blinkit, Zomato…">${esc(state.receiptText)}</textarea>
@@ -1347,13 +1581,15 @@ function importScreen() {
         <button class="secondary" id="loadSample" aria-label="Load sample">Load example</button>
         <button class="secondary" id="resetText" aria-label="Clear">Clear text</button>
       </div>
-    </section>
+    </section>`}
     <div id="parsedSlot">${state.parsed ? parsedCard(state.parsed) : ""}</div>
+    ${state.parsed ? '<button class="secondary" id="discardImportDraft">Discard draft</button>' : ""}
+    <p id="draftStatus" class="eyebrow" role="status"></p>
     <p class="eyebrow" id="importStatus">Paste receipt text, upload a PDF/photo, or add an expense manually. OCR runs on this device; the first use needs an internet connection.</p>`;
 }
 
 // ─── Parsed card ──────────────────────────────────────────────────────────────
-function parsedCard(parsed) {return '<section class="card"><h2>Review '+(parsed.creditKind?'credit':'expense')+'</h2>'+expenseEditor(parsed,"import")+'</section>';}
+function parsedCard(parsed) {return '<section class="card"><h2>Review '+(parsed.creditKind?'credit':parsed.liteTopUp?'UPI Lite top-up':'expense')+'</h2>'+expenseEditor(parsed,"import")+'</section>';}
 function subcategoryOptions(category,selected){
  const subs=categoryMeta(category).subs||[];
  const values=selected&&!subs.includes(selected)?[selected,...subs]:subs;
@@ -1392,20 +1628,26 @@ function receiptEvidence(tx){
 }
 function expenseEditor(tx,mode){
  if(tx.creditKind) return creditEditor(tx,mode);
- return '<form class="expense-editor" data-expense-mode="'+mode+'" data-expense-id="'+esc(tx.id)+'"><div class="expense-fields"><label>Merchant<input required data-merchant value="'+esc(/^unknown$/i.test(tx.merchant||"")?"":tx.merchant)+'" placeholder="Confirm merchant"></label><label>Purchase date<input required type="date" data-date value="'+esc(/^\d{4}-\d{2}-\d{2}$/.test(tx.date||"")?tx.date:"")+'"></label><label>Amount paid ₹<input required data-amount type="number" min="0.01" step="0.01" value="'+esc(tx.amount||"")+'"></label>'+categoryFields(tx.category,tx.subcategory)+'</div>'+receiptEvidence(tx)+'<p class="eyebrow">Enter pack size in product name (e.g. 500 g); quantity is pack count; price is the entire line total.</p><div data-items>'+ (tx.items||[]).map(itemEditor).join("")+'</div><button type="button" data-add-item class="secondary">+ Add item</button><p data-reconcile role="status" class="eyebrow"></p><button type="submit" class="primary">Save expense</button></form>';
+ if(tx.liteTopUp) return liteTopUpEditor(tx,mode);
+ return '<form class="expense-editor" data-expense-mode="'+mode+'" data-expense-id="'+esc(tx.id)+'"><div class="expense-fields"><label>Merchant<input required data-merchant value="'+esc(/^unknown$/i.test(tx.merchant||"")?"":tx.merchant)+'" placeholder="Confirm merchant"></label><label>Purchase date<input required type="date" data-date value="'+esc(/^\d{4}-\d{2}-\d{2}$/.test(tx.date||"")?tx.date:"")+'"></label><label>Amount paid ₹<input required data-amount inputmode="decimal" value="'+esc(tx.draftAmount ?? (tx.amount||""))+'"></label>'+categoryFields(tx.category,tx.subcategory)+liteFundingField(tx)+'</div>'+receiptEvidence(tx)+'<p class="eyebrow">Enter pack size in product name (e.g. 500 g); quantity is pack count; price is the entire line total.</p><div data-items>'+ (tx.items||[]).map(itemEditor).join("")+'</div><button type="button" data-add-item class="secondary">+ Add item</button><p data-reconcile role="status" class="eyebrow"></p><button type="submit" class="primary">Save expense</button></form>';
 }
 
 function readExpenseForm(form,original){
  const val=(q)=>form.querySelector(q).value;
- if(form.querySelector("[data-credit]")) return {...original,creditKind:val("[data-credit]"),merchant:val("[data-merchant]").trim(),date:val("[data-date]"),amount:Number(val("[data-amount]")),category:"Other",items:[]};
- return {...original,merchant:val("[data-merchant]").trim(),date:val("[data-date]"),amount:Number(val("[data-amount]")),category:val("[data-category]"),subcategory:val("[data-subcategory]")||null,items:[...form.querySelectorAll(".expense-item")].map(row=>({id:row.dataset.itemId||uid(),name:row.querySelector("[data-item-name]").value.trim(),quantity:Number(row.querySelector("[data-item-qty]").value),price:Number(row.querySelector("[data-item-price]").value),category:row.querySelector("[data-item-cat]").value,subcategory:row.querySelector("[data-item-sub]").value||null,productAlias:row.querySelector("[data-product-alias]").value.trim()||null,confidence:"high"})),createdAt:original.createdAt||new Date().toISOString()};
+ const details = {merchant:val("[data-merchant]"),date:val("[data-date]"),amount:parseRupees(val("[data-amount]")) ?? 0, draftAmount:val("[data-amount]")};
+ if(form.querySelector("[data-credit]")) return {...original,...details,creditKind:val("[data-credit]"),category:"Other",items:[]};
+ if(form.hasAttribute("data-lite-topup")) return {...original,...details,liteTopUp:true,category:"Other",items:[]};
+ return {...original,...details,liteFundingID:form.querySelector("[data-lite-funding]")?.value || null,category:val("[data-category]"),subcategory:val("[data-subcategory]")||null,items:[...form.querySelectorAll(".expense-item")].map(row=>({id:row.dataset.itemId||uid(),name:row.querySelector("[data-item-name]").value.trim(),quantity:Number(row.querySelector("[data-item-qty]").value),price:Number(row.querySelector("[data-item-price]").value),category:row.querySelector("[data-item-cat]").value,subcategory:row.querySelector("[data-item-sub]").value||null,productAlias:row.querySelector("[data-product-alias]").value.trim()||null,confidence:"high"})),createdAt:original.createdAt||new Date().toISOString()};
 }
 
 function commitExpense(form){
  const editing=form.dataset.expenseMode==="edit";
  const original=editing?state.transactions.find(t=>t.id===form.dataset.expenseId):state.parsed;
  if(!original)return;
- const tx=readExpenseForm(form,original),error=validateExpense(tx);
+ const tx=readExpenseForm(form,original);
+ tx.merchant=tx.merchant.trim();
+ delete tx.draftAmount;
+ const error=validateExpense(tx);
  if(error){alert(error);return;}
  const sum=tx.items.reduce((n,i)=>n+Math.round(i.price*100),0),paid=Math.round(tx.amount*100);
  if(sum>0&&sum!==paid&&!confirm("Item totals differ from amount paid by "+fmt(Math.abs(sum-paid)/100)+". This may be fees or discounts. Save anyway?"))return;
@@ -1414,17 +1656,31 @@ function commitExpense(form){
  const next=editing?state.transactions.map(t=>t.id===tx.id?tx:t):[tx,...state.transactions];
  // Persist first, so a failed write cannot discard the draft or existing records.
  try{persistBrowserTransactions(next);}catch(e){alert("Could not save: "+e.message+". Your draft remains open.");return;}
- state.transactions=next;state.parsed=null;state.receiptText="";state.tab="orders";render();
+ state.transactions=next;
+ if(!editing){state.parsed=null;state.receiptText="";persistImportDraft();}
+ state.tab="orders";render();
 }
 
 function bindExpenseEditors(){
  document.querySelectorAll(".expense-editor").forEach(form=>{
    if(form.dataset.bound==="true")return;form.dataset.bound="true";
-   if(form.querySelector("[data-credit]")) { form.onsubmit=e=>{e.preventDefault();commitExpense(form);}; return; }
+   const saveDraft = ()=>{
+     if(form.dataset.expenseMode !== "import" || form.dataset.expenseId !== state.parsed?.id) return;
+     state.parsed = readExpenseForm(form,state.parsed);
+     persistImportDraft();
+   };
+   if(form.querySelector("[data-credit]") || form.hasAttribute("data-lite-topup")) {
+     form.addEventListener("input",saveDraft);
+     form.addEventListener("change",saveDraft);
+     form.onsubmit=e=>{e.preventDefault();commitExpense(form);};
+     return;
+   }
    bindCategorySearch(form);
    const reconcile=()=>{const tx=readExpenseForm(form,{}),sum=tx.items.reduce((n,i)=>n+Math.round(i.price*100),0),delta=Math.round(tx.amount*100)-sum;form.querySelector("[data-reconcile]").textContent=tx.items.length?"Items "+fmt(sum/100)+" · Difference "+fmt(delta/100):"No item details: expense counts toward spending, not product history.";};
    form.addEventListener("input",reconcile);
-   form.addEventListener("click",e=>{if(e.target.closest("[data-add-item]")){form.querySelector("[data-items]").insertAdjacentHTML("beforeend",itemEditor());reconcile();}if(e.target.closest("[data-remove-item]")){e.target.closest(".expense-item").remove();reconcile();}});
+   form.addEventListener("input",saveDraft);
+   form.addEventListener("change",saveDraft);
+   form.addEventListener("click",e=>{if(e.target.closest("[data-add-item]")){form.querySelector("[data-items]").insertAdjacentHTML("beforeend",itemEditor());reconcile();saveDraft();}if(e.target.closest("[data-remove-item]")){e.target.closest(".expense-item").remove();reconcile();saveDraft();}});
    form.addEventListener("submit",e=>{e.preventDefault();commitExpense(form);});reconcile();
  });
 }
@@ -1565,6 +1821,20 @@ function showCategoryReviewModal(parsed) {
 
 // ─── Event binding ────────────────────────────────────────────────────────────
 function bindEvents() {
+  document.querySelectorAll("[data-scan-pay]").forEach(button => button.onclick = showScanPay);
+  for (const [selector,discard] of [["[data-pay-confirm]",false],["[data-pay-discard]",true]]) {
+    document.querySelectorAll(selector).forEach(button => {
+      button.onclick = () => {
+        const id = discard ? button.dataset.payDiscard : button.dataset.payConfirm;
+        if (!state.transactions.some(tx => tx.id === id && tx.upiPending)) return;
+        if (!confirm(discard ? "Discard this pending entry?" : "Did your UPI app show that this payment succeeded?")) return;
+        const next = discard ? state.transactions.filter(tx => tx.id !== id) :
+          state.transactions.map(tx => tx.id === id ? {...tx,upiPending:false} : tx);
+        try { persistBrowserTransactions(next); render(); }
+        catch (error) { alert(error.message); }
+      };
+    });
+  }
   document.querySelector("#subcategoryFilter")?.addEventListener("input",e=>{const q=e.target.value.trim().toLowerCase();document.querySelectorAll(".subcategory-row").forEach(row=>row.hidden=!row.dataset.search.includes(q));});
   // Tab navigation
   document.querySelectorAll("[data-tab]").forEach(btn => {
@@ -1584,22 +1854,30 @@ function bindEvents() {
 
   // Textarea sync
   const ta = document.querySelector("#receiptText");
-  if (ta) ta.addEventListener("input", e => { state.receiptText = e.target.value; state.parsed = null; document.getElementById("parsedSlot").replaceChildren(); });
+  if (ta) ta.addEventListener("input", e => { state.receiptText = e.target.value; state.parsed = null; persistImportDraft(); document.getElementById("parsedSlot").replaceChildren(); });
 
   document.querySelector("#parseText")?.addEventListener("click", () => {
     state.receiptText=document.querySelector("#receiptText").value;
-    state.parsed=parseReceipt(state.receiptText);render();
+    state.parsed=parseReceipt(state.receiptText);persistImportDraft();render();
     document.querySelector("#importStatus").textContent=state.parsed?"Review all extracted fields, including date, before saving.":"No receipt text. Add an expense manually in Orders.";
   });
 
   // Reset
   document.querySelector("#resetText")?.addEventListener("click", () => {
-    state.receiptText = ""; state.parsed = null; render();
+    state.receiptText = ""; state.parsed = null; persistImportDraft(); render();
   });
 
   // Load demo
+  document.querySelector("#discardImportDraft")?.addEventListener("click", () => {
+    if (!confirm("Discard your unfinished entry?")) return;
+    state.receiptText = "";
+    state.parsed = null;
+    persistImportDraft();
+    render();
+  });
+
   document.querySelector("#loadSample")?.addEventListener("click", () => {
-    state.receiptText = SAMPLE_TEXT; state.parsed = null; render();
+    state.receiptText = SAMPLE_TEXT; state.parsed = null; persistImportDraft(); render();
   });
 
   document.querySelector("#imageInput")?.addEventListener("change",async e=>{
@@ -1612,16 +1890,23 @@ function bindEvents() {
       const isPDF=file.type==="application/pdf"||/\.pdf$/i.test(file.name);
       const result=isPDF?await extractPDFText(file,report):await extractImageText(file,report);
       if(!result.trim())throw Error("No readable text found");
-      state.receiptText=result;state.parsed=parseReceipt(result);render();report("Check every extracted field before saving.");
+      if (state.parsed) return;
+      state.receiptText=result;state.parsed=parseReceipt(result);persistImportDraft();render();report("Check every extracted field before saving.");
     }catch(err){report("Unable to read file. Try a clear JPEG/PNG, a text PDF, or paste text. "+err.message);}
     finally{input.disabled=false;}
   });
 
   const startManualExpense=(kind)=>{
-    state.parsed={...(kind==="Salary"?{creditKind:kind}:{}),id:uid(),merchant:"",date:localDate(),amount:0,category:"Other",items:[],source:"manual"};
-    state.receiptText="";state.tab="import";render();
+    if (!state.parsed && !state.receiptText) {
+      state.parsed={id:uid(),merchant:kind==="lite"?"UPI Lite":"",date:localDate(),amount:0,category:"Other",items:[],source:"manual"};
+      if (kind==="credit") state.parsed.creditKind="Salary";
+      if (kind==="lite") state.parsed.liteTopUp=true;
+      persistImportDraft();
+    }
+    state.tab="import";render();
   };
-  document.getElementById("manualCredit")?.addEventListener("click",()=>startManualExpense("Salary"));
+  document.getElementById("manualCredit")?.addEventListener("click",()=>startManualExpense("credit"));
+  document.getElementById("manualLite")?.addEventListener("click",()=>startManualExpense("lite"));
   document.getElementById("manualOrder")?.addEventListener("click",startManualExpense);
   document.getElementById("emptyAddExpense")?.addEventListener("click",startManualExpense);
   for(const id of ["orderSearch","orderCategory","orderFrom","orderTo","orderSort"]){
