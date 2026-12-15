@@ -6,18 +6,40 @@ import UIKit
 struct ImportView: View {
     @EnvironmentObject private var store: SpendingStore
     @EnvironmentObject private var appState: AppState
-    @State private var receiptText = ""
     @State private var showPDFPicker = false
     @State private var dropTargeted = false
     @State private var selectedPhoto: PhotosPickerItem?
-    @State private var parsedTransaction: SpendTransaction?
     @State private var statusMessage = "Paste receipt text, choose a photo/PDF, or add a transaction manually."
-    @State private var isReadingImage = false
     @State private var showDuplicateAlert = false
     @State private var dedupeMatch: DedupeMatch?
     @State private var showCategoryReview = false
     @State private var uncertainItems: [LineItem] = []
-    @State private var importedViaURL = false
+
+    private var receiptText: String {
+        get { appState.importReceiptText }
+        nonmutating set { appState.importReceiptText = newValue }
+    }
+
+    private var parsedTransaction: SpendTransaction? {
+        get { appState.importDraft }
+        nonmutating set {
+            var draft = newValue
+            if let name = draft?.merchant, name.lowercased().hasPrefix("unknown") {
+                draft?.merchant = ""
+            }
+            appState.importDraft = draft
+        }
+    }
+
+    private var importedViaURL: Bool {
+        get { appState.importFromURL }
+        nonmutating set { appState.importFromURL = newValue }
+    }
+
+    private var isReadingImage: Bool {
+        get { appState.isReadingImport }
+        nonmutating set { appState.isReadingImport = newValue }
+    }
 
     private let parser = ReceiptImportParser(calendar: SampleData.calendar)
     private let smsParser = SMSTransactionParser()
@@ -98,7 +120,10 @@ struct ImportView: View {
 
     @ViewBuilder private var reviewPanel: some View {
         if let parsedTransaction {
-            ExpenseEditor(transaction: parsedTransaction, requireDateConfirmation: true) { updated in
+            ExpenseEditor(transaction: parsedTransaction, requireDateConfirmation: true, retainedDraft: Binding(
+                get: { appState.importDraft ?? parsedTransaction },
+                set: { if appState.importDraft?.id == $0.id { appState.importDraft = $0 } }
+            ), retainedDateConfirmation: $appState.importDateConfirmed, retainedAmountText: $appState.importAmountText) { updated in
                 self.parsedTransaction = updated
                 attemptSave(updated)
             }.id(parsedTransaction.id)
@@ -170,6 +195,7 @@ struct ImportView: View {
     }
 
     private func beginManualExpense() {
+        guard !isReadingImage, parsedTransaction == nil else { return }
         importedViaURL = false
         receiptText = ""
         parsedTransaction = SpendTransaction(date: Date(), merchant: "", sourceApp: "Manual", amount: 0, category: .other, source: .manual, items: [])
@@ -198,7 +224,7 @@ struct ImportView: View {
                 }.disabled(isReadingImage || parsedTransaction != nil)
                 Divider()
                 Text("Or paste receipt text").font(.subheadline.weight(.medium))
-                TextEditor(text: $receiptText)
+                TextEditor(text: $appState.importReceiptText)
                     .font(.body)
                     .foregroundStyle(MoneyLensTheme.text)
                     .scrollContentBackground(.hidden)

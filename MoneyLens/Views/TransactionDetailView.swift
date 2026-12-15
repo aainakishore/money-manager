@@ -66,18 +66,46 @@ struct TransactionDetailView: View {
 /// Shared review UI. Draft changes remain local until the user explicitly saves.
 struct ExpenseEditor: View {
     @EnvironmentObject private var store: SpendingStore
-    @State private var draft: SpendTransaction
-    @State private var confirmedDate: Bool
+    @State private var localDraft: SpendTransaction
+    @State private var localDateConfirmation: Bool
     @State private var showMismatch = false
     @FocusState private var editingField: Bool
     var onSave: (SpendTransaction) -> Void
+    private let retainedDraft: Binding<SpendTransaction>?
+    private let retainedDateConfirmation: Binding<Bool>?
+    private let retainedAmountText: Binding<String>?
 
-    init(transaction: SpendTransaction, requireDateConfirmation: Bool, onSave: @escaping (SpendTransaction) -> Void) {
+    init(
+        transaction: SpendTransaction,
+        requireDateConfirmation: Bool,
+        retainedDraft: Binding<SpendTransaction>? = nil,
+        retainedDateConfirmation: Binding<Bool>? = nil,
+        retainedAmountText: Binding<String>? = nil,
+        onSave: @escaping (SpendTransaction) -> Void
+    ) {
         var initial = transaction
         if initial.merchant.lowercased().hasPrefix("unknown") { initial.merchant = "" }
-        _draft = State(initialValue: initial)
-        _confirmedDate = State(initialValue: !requireDateConfirmation)
+        _localDraft = State(initialValue: initial)
+        _localDateConfirmation = State(initialValue: !requireDateConfirmation)
+        self.retainedDraft = retainedDraft
+        self.retainedDateConfirmation = retainedDateConfirmation
+        self.retainedAmountText = retainedAmountText
         self.onSave = onSave
+    }
+
+    private var draftBinding: Binding<SpendTransaction> { retainedDraft ?? $localDraft }
+    private var dateConfirmation: Binding<Bool> { retainedDateConfirmation ?? $localDateConfirmation }
+    private var draft: SpendTransaction {
+        get { draftBinding.wrappedValue }
+        nonmutating set { draftBinding.wrappedValue = newValue }
+    }
+
+    private static func parseDraftAmount(_ text: String) -> Decimal {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let separator = Locale.current.decimalSeparator ?? "."
+        let parts = value.components(separatedBy: separator)
+        guard parts.count <= 2, parts.allSatisfy({ $0.unicodeScalars.allSatisfy(CharacterSet.decimalDigits.contains) }) else { return 0 }
+        return Decimal(string: value, locale: .current) ?? 0
     }
 
     private var subtotal: Decimal { draft.items.reduce(.zero) { $0 + $1.total } }
@@ -103,7 +131,7 @@ struct ExpenseEditor: View {
     private var valid: Bool {
         !draft.merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !draft.merchant.lowercased().hasPrefix("unknown") &&
-        draft.amount > 0 && confirmedDate &&
+        draft.amount > 0 && dateConfirmation.wrappedValue &&
         draft.items.allSatisfy { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.quantity > 0 && $0.unitPrice > 0 }
     }
 
@@ -121,21 +149,31 @@ struct ExpenseEditor: View {
                     }
                 }
                 Text(draft.isCredit ? "Received from" : draft.isLiteTopUp ? "Bank or wallet label" : "Merchant").font(.subheadline.weight(.medium)).foregroundStyle(MoneyLensTheme.mutedText)
-                TextField(draft.isCredit ? "Payer or merchant name" : draft.isLiteTopUp ? "e.g. UPI Lite" : "Merchant name", text: $draft.merchant).moneyLensField().focused($editingField)
+                TextField(draft.isCredit ? "Payer or merchant name" : draft.isLiteTopUp ? "e.g. UPI Lite" : "Merchant name", text: draftBinding.merchant).moneyLensField().focused($editingField)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Transaction date").font(.subheadline.weight(.medium)).foregroundStyle(MoneyLensTheme.mutedText)
-                    DatePicker("Transaction date", selection: $draft.date, displayedComponents: .date)
+                    DatePicker("Transaction date", selection: draftBinding.date, displayedComponents: .date)
                         .labelsHidden().datePickerStyle(.compact)
                 }
-                Toggle("Transaction date is correct", isOn: $confirmedDate)
+                Toggle("Transaction date is correct", isOn: dateConfirmation)
                 Text(draft.isCredit ? "Amount received (₹)" : draft.isLiteTopUp ? "Amount loaded (₹)" : "Actual amount paid (₹)").font(.subheadline)
-                TextField("Amount", value: $draft.amount, format: .number).keyboardType(.decimalPad).moneyLensField().focused($editingField)
+                if let retainedAmountText {
+                    TextField("Amount", text: Binding(
+                        get: { retainedAmountText.wrappedValue },
+                        set: { text in
+                            retainedAmountText.wrappedValue = text
+                            draft.amount = Self.parseDraftAmount(text)
+                        }
+                    )).keyboardType(.decimalPad).moneyLensField().focused($editingField)
+                } else {
+                    TextField("Amount", value: draftBinding.amount, format: .number).keyboardType(.decimalPad).moneyLensField().focused($editingField)
+                }
                 if draft.isLiteTopUp {
                     Text("Recorded as a bank debit. Purchases funded by this balance count toward spending when you make them.").font(.footnote)
                 }
                 if !draft.isCredit && !draft.isLiteTopUp {
                     if !topUps.isEmpty {
-                        Picker("Paid from", selection: $draft.liteFundingID) {
+                        Picker("Paid from", selection: draftBinding.liteFundingID) {
                             Text("Bank / other").tag(nil as UUID?)
                             ForEach(topUps) { topUp in
                                 Text("\(topUp.merchant) · \(AppFormatters.shortDate.string(from: topUp.date)) · \(AppFormatters.currency(remaining(topUp))) left")
@@ -146,7 +184,7 @@ struct ExpenseEditor: View {
                             Text("Linked to a UPI Lite top-up. No new bank debit.").font(.footnote)
                         }
                     }
-                    IndiaCategorySelector(category: $draft.category, subcategory: $draft.subcategory)
+                    IndiaCategorySelector(category: draftBinding.category, subcategory: draftBinding.subcategory)
                     if let evidence = draft.receipt {
                         DisclosureGroup("Extracted receipt evidence") {
                             VStack(alignment: .leading, spacing: 5) {
@@ -164,7 +202,7 @@ struct ExpenseEditor: View {
                     Divider()
                     Text("Items (optional)").font(.headline)
                     Text("Include pack size in the name, e.g. Persimmon 500 g. Quantity is pack count. Enter the total paid for the entire line.").font(.caption).foregroundStyle(.secondary)
-                    ForEach($draft.items) { $item in
+                    ForEach(draftBinding.items) { $item in
                         VStack(alignment: .leading, spacing: 8) {
                             TextField("Product name", text: $item.name).moneyLensField()
                             Stepper("Quantity: \(item.quantity)", value: $item.quantity, in: 1...10000)
