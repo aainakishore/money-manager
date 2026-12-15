@@ -105,9 +105,18 @@ struct MoneyLensApp: App {
     #endif
 
     private func handleIncomingURL(_ url: URL) {
-        guard url.scheme?.lowercased() == "moneylens",
-              url.host?.lowercased() == "import",
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+        guard url.scheme?.lowercased() == "moneylens" else { return }
+        switch url.host?.lowercased() {
+        case "new-transaction":
+            appState.requestImport(.manual)
+            return
+        case "history":
+            appState.activeTab = 1
+            return
+        case "import": break
+        default: return
+        }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let queryItems = components.queryItems,
               let text = queryItems.first(where: { $0.name == "text" })?.value,
               !text.isEmpty else { return }
