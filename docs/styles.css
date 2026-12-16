@@ -607,6 +607,78 @@ textarea,input,select {font-size:16px;}
 }
 .upi-dialog label { display: grid; gap: 5px; overflow-wrap: anywhere; }
 .upi-dialog [data-payee] { overflow-wrap: anywhere; }
+.native-page-heading { display: grid; gap: 8px; margin: 4px 0 12px; }
+.native-page-heading .actions { margin: 0; }
+.month-switch {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 5px;
+  margin: 0 0 12px;
+}
+.month-switch button:first-child, .month-switch button:last-child { padding: 4px; font-size: 22px; }
+.dashboard-spending .hero-row { margin: 5px 0 12px; }
+.dashboard-spending .metrics { margin-bottom: 0; }
+.more-card h2 { margin: 0 0 8px; }
+.more-link {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 16px;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  min-height: 49px;
+  text-align: left;
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  border-top: 1px solid var(--border);
+  font: inherit;
+}
+.more-icon { color: var(--teal); text-align: center; }
+.tool-back { margin: 0 0 12px; }
+.market-feed { display: block; width: 100%; height: 530px; border: 0; border-radius: 10px; background: var(--screen); }
+.tool-sources { display: grid; gap: 10px; margin: 0; padding-inline-start: 20px; }
+.tool-sources a, #toolScreen a { color: var(--teal); }
+.tool-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.tool-fields > *, .tool-record { min-width: 0; overflow-wrap: anywhere; }
+.tool-fields label, #toolScreen .expense-editor label { display: grid; gap: 5px; }
+.tool-fields input, .tool-fields select, #toolScreen .expense-editor input { width: 100%; min-width: 0; }
+.tool-fields .actions { grid-column: 1 / -1; }
+.tool-record { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.tool-record:last-child { border-bottom: 0; }
+.tool-total { font-size: 28px; font-weight: 700; margin: 4px 0 8px; }
+.tool-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.tool-toggle, .tool-fields .tool-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+.tool-fields .tool-toggle input { width: auto; }
+.privacy-cover {
+  display: grid;
+  place-content: center;
+  text-align: center;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  z-index: 100;
+  background: var(--screen);
+  color: var(--text);
+}
+@media (max-width: 760px) {
+  .tabbar { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .tabbar .tab { min-width: 0; padding-inline: 2px; }
+  .tabbar .tab-label { font-size: 11px; }
+  .status .workspace-label { display: none; }
+}
+@media (max-width: 390px) {
+  .tool-fields { grid-template-columns: minmax(0, 1fr); }
+}
 .expense-item {border-top:1px solid var(--border);padding:12px 0;}
 .expense-item label:first-child {grid-column:1/-1;}
 .expense-editor .primary,.expense-editor .secondary {min-height:44px;}

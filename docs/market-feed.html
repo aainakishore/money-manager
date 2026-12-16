@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market Pulse quotes</title>
+<style>body{margin:0;background:#101512;color:#b2bcb5;font:13px system-ui}a{color:#a6d8b5}</style></head>
+<body>
+<div class="tradingview-widget-container">
+  <div class="tradingview-widget-container__widget"></div>
+  <div class="tradingview-widget-copyright"><a href="https://www.tradingview.com/markets/" rel="noopener nofollow" target="_blank">Market data by TradingView</a></div>
+  <script async src="https://s3.tradingview.com/external-embedding/embed-widget-market-overview.js" type="text/javascript">
+  {
+    "colorTheme":"dark", "isTransparent":true, "locale":"en", "width":"100%", "height":500,
+    "showChart":true, "showSymbolLogo":false, "dateRange":"3M",
+    "tabs":[
+      {"title":"India","symbols":[{"s":"NSE:NIFTY","d":"Nifty 50"},{"s":"BSE:SENSEX","d":"Sensex"},{"s":"NSE:BANKNIFTY","d":"Bank Nifty"},{"s":"NSE:INDIAVIX","d":"India VIX"}]},
+      {"title":"Global","symbols":[{"s":"FOREXCOM:SPXUSD","d":"S&P 500 proxy"},{"s":"FOREXCOM:NSXUSD","d":"Nasdaq 100 proxy"},{"s":"INDEX:NKY","d":"Nikkei 225"}]},
+      {"title":"FX & commodities","symbols":[{"s":"FX_IDC:USDINR","d":"USD / INR"},{"s":"TVC:USOIL","d":"WTI crude"},{"s":"TVC:GOLD","d":"Gold"}]}
+    ]
+  }
+  </script>
+</div>
+</body>
+</html>

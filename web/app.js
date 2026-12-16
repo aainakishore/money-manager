@@ -432,6 +432,7 @@ const draftStorageKey = "moneylens.import-draft.v1";
 const restoredDraft = readImportDraft();
 const state = {
   tab: restoredDraft ? "import" : "dashboard",
+  dashboardMonth: localDate().slice(0,7),
   receiptText: restoredDraft?.receiptText ?? "",
   parsed: restoredDraft?.transaction ?? null,
   transactions: loadTransactions()
@@ -797,10 +798,10 @@ function findDuplicate(candidate) {
 }
 
 // ─── Analytics ────────────────────────────────────────────────────────────────
-function totalsByCategory(){
+function totalsByCategory(rows=spendingRows()){
  const totals=new Map();
  const add=(cat,n)=>totals.set(cat,(totals.get(cat)||0)+n);
- for(const tx of spendingRows()){
+ for(const tx of rows){
    const paid=Math.round(Number(tx.amount)*100);if(!Number.isFinite(paid)||paid<0)continue;
    const items=(tx.items||[]).filter(i=>Number(i.price)>0&&Number.isFinite(Number(i.price)));
    const sum=items.reduce((n,i)=>n+Math.round(Number(i.price)*100),0);
@@ -826,9 +827,9 @@ function totalsBySubcategory(transactions=spendingRows()){
 function subcategoryReport(){
  return '<section class="card"><h2>Subcategory spending</h2><p class="eyebrow">All recorded expenses</p><input id="subcategoryFilter" placeholder="Search category or subcategory" aria-label="Filter subcategories">'+(totalsBySubcategory().map(r=>'<div class="item-row subcategory-row" data-search="'+esc((categoryMeta(r.category).name+" "+r.subcategory).toLowerCase())+'"><span>'+esc(categoryMeta(r.category).name+" · "+r.subcategory)+'</span><strong>'+fmt(r.amount)+'</strong></div>').join("")||'<p>No spending yet.</p>')+'</section>';
 }
-function totalsByMerchant() {
+function totalsByMerchant(rows=spendingRows()) {
   const totals = new Map();
-  for (const tx of spendingRows()) totals.set(tx.merchant, (totals.get(tx.merchant) ?? 0) + tx.amount);
+  for (const tx of rows) totals.set(tx.merchant, (totals.get(tx.merchant) ?? 0) + tx.amount);
   return [...totals.entries()]
       .map(([name, value]) => ({ name, value, color: colorForMerchant(name) }))
       .sort((a, b) => b.value - a.value)
@@ -1445,23 +1446,44 @@ function openHousehold(root) {
     catch{root.querySelector("[data-status]").textContent="Could not save. Your edits are still here."; }};
 }
 
-function dashboard() {
+function dashboardRows() {
+  return spendingRows().filter(tx => tx.date?.startsWith(state.dashboardMonth));
+}
 
-  const total      = spendingRows().reduce((s, tx) => s + tx.amount, 0);
-  const categories = totalsByCategory();
-  const merchants  = totalsByMerchant();
+function dashboardMonthDate() {
+  const [year, month] = state.dashboardMonth.split("-").map(Number);
+  return new Date(year, month - 1, 1);
+}
+
+function dashboard() {
+  const rows = dashboardRows();
+  const total      = rows.reduce((s, tx) => s + tx.amount, 0);
+  const categories = totalsByCategory(rows);
+  const merchants  = totalsByMerchant(rows);
   const maxM       = Math.max(...merchants.map(m => m.value), 1);
-  const ordersCount = spendingRows().length;
+  const ordersCount = rows.length;
+  const recent = state.transactions.filter(tx => tx.date?.startsWith(state.dashboardMonth))
+    .sort((a,b) => (b.date || "").localeCompare(a.date || "")).slice(0,3);
 
   return `
-    <div class="eyebrow">All-time spending</div>
-    <div class="hero-row"><div class="total">${fmt(total)}</div><div class="pill">${ordersCount} orders</div></div>
-    <button class="primary" data-scan-pay>Scan and Pay</button> <button class="secondary" data-tab="household">Household plan</button>
-    <div class="metrics">
-      <div class="metric"><strong>${ordersCount}</strong><span>Orders</span></div>
-      <div class="metric"><strong>${new Set(spendingRows().map(tx => tx.merchant)).size}</strong><span>Merchants</span></div>
-      <div class="metric"><strong>${fmt(total / Math.max(ordersCount, 1))}</strong><span>Avg order</span></div>
+    <header class="native-page-heading"><h1 class="screen-title">MoneyLens</h1><div class="actions">
+      <button class="secondary" data-scan-pay>Scan and Pay</button>
+      <button class="secondary" data-tab="household">Household plan</button>
+    </div></header>
+    <div class="month-switch">
+      <button class="secondary" data-month-step="-1" aria-label="Previous month">‹</button>
+      <button class="secondary" data-month-step="0" aria-label="Return to this month">${dashboardMonthDate().toLocaleDateString("en-IN",{month:"long",year:"numeric"})}</button>
+      <button class="secondary" data-month-step="1" aria-label="Next month">›</button>
     </div>
+    <section class="card dashboard-spending">
+      <div class="eyebrow">Recorded spending</div>
+      <div class="hero-row"><div class="total">${fmt(total)}</div></div>
+      <div class="metrics">
+        <div class="metric"><strong>${ordersCount}</strong><span>Expenses</span></div>
+        <div class="metric"><strong>${new Set(rows.map(tx => tx.merchant)).size}</strong><span>Merchants</span></div>
+        <div class="metric"><strong>${rows.filter(tx => tx.items?.length).length}</strong><span>With items</span></div>
+      </div>
+    </section>
     <section class="card">
       <div class="section-label">By category</div>
       <div class="category-grid">
@@ -1488,7 +1510,7 @@ function dashboard() {
     </section>
     <section class="card">
       <div class="section-label">Recent transactions</div>
-      ${state.transactions.slice(0, 3).map(tx => transactionRow(tx)).join("")}
+      ${recent.map(tx => transactionRow(tx)).join("") || '<p class="page-subtitle">No transactions this month.</p>'}
     </section>`;
 }
 
@@ -1736,27 +1758,54 @@ function insights() {
 }
 
 // ─── Render ───────────────────────────────────────────────────────────────────
+function moreScreen(tools) {
+  const links = rows => rows.map(([id, label, symbol]) => `<button class="more-link" ${id === "pay" ? "data-scan-pay" : `data-tab="${id}"`}>
+    <span class="more-icon" aria-hidden="true">${symbol}</span><span>${label}</span><span aria-hidden="true">›</span>
+  </button>`).join("");
+  return `<h1 class="screen-title">More</h1>
+    <section class="card more-card"><h2>Money tools</h2>${links(tools.entries.slice(0,5))}</section>
+    <section class="card more-card"><h2>Device &amp; data</h2>${links(tools.entries.slice(5))}</section>`;
+}
+
+function navigate(tab) {
+  if (state.tab === tab) return;
+  state.tab = tab;
+  render();
+  window.scrollTo(0,0);
+}
+
 function render() {
+  const tools = window.MoneyLensTools;
+  const extraPage = tools?.extraPages.has(state.tab);
+  const activeTab = extraPage ? "more" : state.tab === "household" ? "dashboard" : state.tab;
+  const toolTitle = tools?.entries.find(([id]) => id === state.tab)?.[1];
   document.querySelector("#app").innerHTML = `
     <div class="app-shell"><div class="phone">
       <header class="status"><span>MoneyLens</span><span class="workspace-label">Personal finance</span></header>
       <main class="main">
         <section class="screen ${state.tab === "dashboard" ? "active" : ""}" id="dashboard">${dashboard()}</section>
         ${state.tab==="household" ? '<section class="screen active" id="household"></section>' : ""}
+        ${state.tab==="more" && tools ? `<section class="screen active" id="more">${moreScreen(tools)}</section>` : ""}
+        ${extraPage ? `<section class="screen active" id="toolScreen"><button class="secondary tool-back" data-tab="more">‹ More</button>
+          <h1 class="screen-title">${esc(toolTitle)}</h1><div id="toolContent"></div></section>` : ""}
         <section class="screen ${state.tab === "orders"    ? "active" : ""}" id="orders">${orders()}</section>
         <section class="screen ${state.tab === "import"    ? "active" : ""}" id="import">${importScreen()}</section>
         <section class="screen ${state.tab === "insights"  ? "active" : ""}" id="insights">${insights()}</section>
       </main>
       <nav class="tabbar" aria-label="App navigation">
-        ${[["dashboard","◔","Dashboard"],["orders","☷","History"],["import","↥","Import"],["insights","◌","Insights"]]
+        ${[["dashboard","◔","Home"],["orders","☷","History"],["import","↥","Import"],["insights","◌","Insights"],["more","•••","More"]]
       .map(([id, icon, label]) => `
-            <button class="tab ${state.tab === id ? "active" : ""}" data-tab="${id}" aria-label="${label}" ${state.tab === id ? 'aria-current="page"' : ""}>
+            <button class="tab ${activeTab === id ? "active" : ""}" data-tab="${id}" aria-label="${label}" ${activeTab === id ? 'aria-current="page"' : ""}>
               <span class="tab-icon" aria-hidden="true">${icon}</span><span class="tab-label">${label}</span>
             </button>`).join("")}
       </nav>
     </div></div>`;
   bindEvents();
   if(state.tab==="household") openHousehold(document.getElementById("household"));
+  if(extraPage) tools.show(state.tab, document.getElementById("toolContent"), {
+    categories:totalsByCategory, expenses:spendingRows(), today:localDate, money:fmt, escape:esc, id:uid,
+    sync:showSyncDialog, pay:showScanPay, navigate
+  });
 
   const statusEl = document.querySelector("#importStatus");
   if (statusEl && window.isSecureContext === false && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
@@ -1838,15 +1887,25 @@ function bindEvents() {
   document.querySelector("#subcategoryFilter")?.addEventListener("input",e=>{const q=e.target.value.trim().toLowerCase();document.querySelectorAll(".subcategory-row").forEach(row=>row.hidden=!row.dataset.search.includes(q));});
   // Tab navigation
   document.querySelectorAll("[data-tab]").forEach(btn => {
-    btn.addEventListener("click", () => { state.tab = btn.dataset.tab; render(); });
+    btn.addEventListener("click", () => navigate(btn.dataset.tab));
+  });
+  document.querySelectorAll("[data-month-step]").forEach(button => {
+    button.onclick = () => {
+      const step = Number(button.dataset.monthStep);
+      const month = dashboardMonthDate();
+      month.setMonth(month.getMonth() + step);
+      state.dashboardMonth = localDate(step === 0 ? new Date() : month).slice(0,7);
+      render();
+    };
   });
 
   // Donut → detail sheet
   const donutBtn = document.getElementById("donutBtn");
   if (donutBtn) {
     const openSheet = () => {
-      const total = spendingRows().reduce((s, tx) => s + tx.amount, 0);
-      showChartDetailSheet(totalsByCategory(), total, spendingRows());
+      const rows = dashboardRows();
+      const total = rows.reduce((s, tx) => s + tx.amount, 0);
+      showChartDetailSheet(totalsByCategory(rows), total, rows);
     };
     donutBtn.addEventListener("click", openSheet);
     donutBtn.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") openSheet(); });
