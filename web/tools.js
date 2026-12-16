@@ -79,13 +79,30 @@
       </section>`;
     const feed = root.querySelector("[data-feed]");
     if (navigator.onLine) {
+      const widget = new URL("https://www.tradingview-widget.com/embed-widget/market-overview/?locale=en");
+      widget.hash = encodeURIComponent(JSON.stringify({
+        colorTheme: "dark", isTransparent: true, width: "100%", height: 500,
+        showChart: true, showSymbolLogo: false, dateRange: "3M",
+        tabs: [
+          {title:"India", symbols:[
+            {s:"NSE:NIFTY", d:"Nifty 50"}, {s:"BSE:SENSEX", d:"Sensex"},
+            {s:"NSE:BANKNIFTY", d:"Bank Nifty"}, {s:"NSE:INDIAVIX", d:"India VIX"}
+          ]},
+          {title:"Global", symbols:[
+            {s:"FOREXCOM:SPXUSD", d:"S&P 500 proxy"}, {s:"FOREXCOM:NSXUSD", d:"Nasdaq 100 proxy"},
+            {s:"INDEX:NKY", d:"Nikkei 225"}
+          ]},
+          {title:"FX & commodities", symbols:[
+            {s:"FX_IDC:USDINR", d:"USD / INR"}, {s:"TVC:USOIL", d:"WTI crude"}, {s:"TVC:GOLD", d:"Gold"}
+          ]}
+        ]
+      }));
       const frame = document.createElement("iframe");
       frame.title = "TradingView quotes for India and world markets";
       frame.className = "market-feed";
-      // Third-party code runs on an opaque origin and cannot access MoneyLens storage.
-      frame.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox");
+      // Load the provider's document on its own origin so it cannot access MoneyLens storage.
       frame.referrerPolicy = "no-referrer";
-      frame.src = "market-feed.html";
+      frame.src = widget.href;
       feed.append(frame);
     } else {
       feed.textContent = "Connect to the internet to load market quotes.";

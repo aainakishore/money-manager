@@ -88,7 +88,9 @@ try{
   assert.equal(await page.locator('[data-path="costs.0.amount"]').inputValue(),"100000");
   await page.getByRole("navigation").getByRole("button",{name:"More",exact:true}).click();
   await page.getByRole("button",{name:"Market Pulse"}).click();
-  assert.equal(await page.locator(".market-feed").getAttribute("sandbox"),"allow-scripts allow-popups allow-popups-to-escape-sandbox");
+  const quotes = new URL(await page.locator(".market-feed").getAttribute("src"));
+  assert.equal(quotes.origin, "https://www.tradingview-widget.com");
+  assert.equal(JSON.parse(decodeURIComponent(quotes.hash.slice(1))).tabs[0].symbols[0].s, "NSE:NIFTY");
   await page.locator('[name="oil"]').fill("10");
   await page.locator('[name="fx"]').fill("10");
   assert.match(await page.locator("[data-scenario]").textContent(),/21\.00%/);
