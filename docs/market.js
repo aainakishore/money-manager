@@ -65,7 +65,7 @@
     let symbol = "BSE:SENSEX";
     root.innerHTML = `
       <div class="market-banner">
-        <p>Pick a market to explore. Start with the daily chart to see the broader trend.</p>
+        <button class="secondary" data-open-school>Market School <span aria-hidden="true">↗</span></button>
         <button class="secondary" data-jump-learn>Learn the basics <span aria-hidden="true">↓</span></button>
       </div>
       <div class="market-layout">
@@ -98,6 +98,12 @@
             <li><strong>Add an indicator.</strong> In the full chart, start with a moving average for trend or RSI for momentum.</li></ol>
             <a href="https://kite.trade/docs/kite/charting/" target="_blank" rel="noopener noreferrer">Kite charting guide ↗</a>
           </section>
+          <section class="card"><h2>Market calendars</h2><ul class="tool-sources">
+            <li><a href="https://data.nseindia.com/primary-market" target="_blank" rel="noopener noreferrer">IPOs and public issues ↗</a></li>
+            <li><a href="https://www.nseindia.com/companies-listing/corporate-filings-event-calendar" target="_blank" rel="noopener noreferrer">Results and board meetings ↗</a></li>
+            <li><a href="https://www.tradingview.com/economic-calendar/" target="_blank" rel="noopener noreferrer">Economic calendar ↗</a></li>
+            <li><a href="https://data.nseindia.com/market-radar" target="_blank" rel="noopener noreferrer">Movers and market breadth ↗</a></li>
+          </ul></section>
           <section class="card"><h2>Economy &amp; releases</h2><ul class="tool-sources">
             <li><a href="https://www.rbi.org.in/" target="_blank" rel="noopener noreferrer">RBI policy and the rupee</a></li>
             <li><a href="https://www.mospi.gov.in/" target="_blank" rel="noopener noreferrer">India inflation and GDP</a></li>
@@ -225,6 +231,7 @@
         root.querySelector("[data-watch-status]").textContent = "This change is saved for this visit.";
       }
     };
+    root.querySelector("[data-open-school]").onclick = () => app.navigate("learn");
     root.querySelector("[data-jump-learn]").onclick = () => root.querySelector("[data-market-learn]").focus();
     choose(symbol);
     setupPractice(root);

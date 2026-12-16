@@ -6,6 +6,7 @@
     ["pay", "Pay someone by UPI", "▦"],
     ["portfolio", "Portfolio", "▣"],
     ["bills", "Bills", "◫"],
+    ["learn", "Market School", "✦"],
     ["sources", "Sources, sync & backups", "↔"],
     ["security", "Security", "◇"]
   ];
@@ -264,7 +265,7 @@
     root.querySelector("[data-sync]").onclick = app.sync;
   }
 
-  const screens = {market: window.MoneyLensMarket.show, coach, portfolio, bills, sources, security};
+  const screens = {market: window.MoneyLensMarket.show, learn: window.MoneyLensSchool.show, coach, portfolio, bills, sources, security};
   window.MoneyLensTools = {
     entries,
     extraPages,

@@ -1471,6 +1471,7 @@ function dashboard() {
       <button class="secondary" data-tab="household">Household plan</button>
       <button class="secondary home-market" data-tab="market">Market Pulse <span aria-hidden="true">↗</span></button>
     </div></header>
+    ${window.MoneyLensSchool.invitation()}
     <section class="card dashboard-spending">
     <div class="spending-heading"><div class="eyebrow">Recorded spending</div><div class="month-switch">
       <button class="secondary" data-month-step="-1" aria-label="Previous month">‹</button>
@@ -1765,12 +1766,13 @@ function moreScreen(tools) {
     <span class="more-icon" aria-hidden="true">${symbol}</span><span>${label}</span><span aria-hidden="true">›</span>
   </button>`).join("");
   return `<h1 class="screen-title">More</h1>
-    <section class="card more-card"><h2>Money tools</h2>${links(tools.entries.slice(0,5))}</section>
-    <section class="card more-card"><h2>Device &amp; data</h2>${links(tools.entries.slice(5))}</section>`;
+    <section class="card more-card"><h2>Money tools</h2>${links(tools.entries.slice(0,6))}</section>
+    <section class="card more-card"><h2>Device &amp; data</h2>${links(tools.entries.slice(6))}</section>`;
 }
 
 function navigate(tab) {
   if (state.tab === tab) return;
+  if (state.tab === "learn") history.replaceState(null, "", location.pathname + location.search);
   state.tab = tab;
   render();
   window.scrollTo(0,0);
@@ -2015,8 +2017,22 @@ function bindEvents() {
 // ─── Service worker ───────────────────────────────────────────────────────────
 if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("service-worker.js").catch(() => {});
+    navigator.serviceWorker.register("service-worker.js", {updateViaCache:"none"}).then(registration => {
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && navigator.onLine) registration.update().catch(() => {});
+      });
+    }).catch(() => {});
+  });
+  const controlled = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!controlled || document.querySelector(".update-app")) return;
+    const notice = document.createElement("button");
+    notice.className = "primary update-app";
+    notice.textContent = "Update available · Reload MoneyLens";
+    notice.onclick = () => location.reload();
+    document.body.append(notice);
   });
 }
 
+if (typeof location !== "undefined" && location.hash.startsWith("#learn/")) state.tab = "learn";
 render();

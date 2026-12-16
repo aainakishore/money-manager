@@ -7,7 +7,7 @@ const webDir = path.join(root, "web");
 const outputs = ["dist", "docs"];
 const qrModule = path.join(root, "node_modules", "jsqr");
 
-const cacheInputs = ["app.js", "tools.js", "market.js", "styles.css", "index.html", "manifest.webmanifest", "service-worker.js"];
+const cacheInputs = ["app.js", "tools.js", "market.js", "school.js", "styles.css", "school.css", "index.html", "manifest.webmanifest", "service-worker.js"];
 const hash = createHash("sha256");
 for (const file of cacheInputs) {
   hash.update(await readFile(path.join(webDir, file), "utf8"));
@@ -29,6 +29,10 @@ for (const output of outputs) {
   const swPath = path.join(target, "service-worker.js");
   const sw = await readFile(swPath, "utf8");
   await writeFile(swPath, sw.replace("__MONEYLENS_CACHE__", cacheName), "utf8");
+  // An older installed worker may still be serving the previous unversioned scripts.
+  const indexPath = path.join(target, "index.html");
+  const index = await readFile(indexPath, "utf8");
+  await writeFile(indexPath, index.replace(/(src|href)="([\w.-]+\.(?:js|css))"/g, `$1="$2?v=${cacheName}"`));
 }
 
 console.log(`Built MoneyLens PWA to dist/ and docs/ (cache: ${cacheName})`);
