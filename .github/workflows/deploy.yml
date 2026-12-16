@@ -39,8 +39,15 @@ jobs:
       - name: Upload site
         uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: docs
+
+      # Pages can briefly return no results immediately after upload.
+      - name: Allow the uploaded site to appear in the artifact index
+        run: sleep 5
 
       - name: Deploy
         id: deploy
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
