@@ -136,3 +136,39 @@
 }
 .school-task [data-hint] { font:650 13px var(--type); color:#56409e; }
 .school-task .solved { color:#125c4a; background:#abefce; padding:4px 8px; border-radius:6px; }
+
+.school-library { width:min(94vw,730px); }
+.school-library .course-filter { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+.course-filter select {
+  min-width:0; width:100%; flex:1; font:inherit; font-size:16px; padding:8px; min-height:44px;
+  background:var(--card-strong); color:var(--text); border:1px solid var(--border); border-radius:10px;
+}
+.course-filter label { display:flex; align-items:center; gap:5px; font-size:14px; }
+.school-library .course-filter input { width:18px; margin:0; padding:0; height:18px; accent-color:var(--mint); }
+.school-library details { border-top:1px solid var(--border); }
+.school-library summary {
+  display:flex; justify-content:space-between; align-items:center; cursor:pointer; padding:14px 4px;
+  font-weight:650; gap:8px; color:var(--mint);
+}
+.school-library summary::-webkit-details-marker { display:none; }
+.school-library summary::before { content:"+"; }
+.school-library details[open] summary::before { content:"−"; }
+.school-library summary span:first-child { flex:1; }
+.school-library summary span:last-child { color:var(--muted); white-space:nowrap; font:12px var(--type); }
+.school-library section button b { flex:1; font-weight:500; }
+.school-library section button .chapter-id { color:var(--muted); font:12px var(--type); width:25px; }
+.school-library [data-list] { min-height:0; }
+.school-plot .decision-cue text { fill:#fff; }
+.school-plot .decision-branch { cursor:pointer; }
+.school-plot .scrubbable { touch-action:pan-y; cursor:crosshair; user-select:none; -webkit-user-select:none; }
+.school-plot .decision-branch:hover rect { stroke:#314e5d; stroke-width:2; }
+.studio h2 { overflow-wrap:anywhere; text-wrap:balance; }
+.studio-header { flex-wrap:wrap; }
+@media(max-width:500px) {
+  .school-library { padding:12px; max-height:90dvh; }
+  .school-library summary { font-size:14px; }
+  .school-library input[type="search"] { min-height:44px; }
+  .course-filter label { font-size:12px; }
+  .school-controls:has([data-reading]) { grid-template-columns:minmax(0,1fr) auto auto; }
+  .school-controls label { overflow-wrap:anywhere; }
+}

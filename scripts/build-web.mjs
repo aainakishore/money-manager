@@ -7,7 +7,7 @@ const webDir = path.join(root, "web");
 const outputs = ["dist", "docs"];
 const qrModule = path.join(root, "node_modules", "jsqr");
 
-const cacheInputs = ["app.js", "tools.js", "market.js", "school.js", "styles.css", "school.css", "index.html", "manifest.webmanifest", "service-worker.js"];
+const cacheInputs = ["app.js", "tools.js", "market.js", "chapters.js", "course.js", "school.js", "styles.css", "school.css", "index.html", "manifest.webmanifest", "service-worker.js"];
 const hash = createHash("sha256");
 for (const file of cacheInputs) {
   hash.update(await readFile(path.join(webDir, file), "utf8"));

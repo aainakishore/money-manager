@@ -25,8 +25,14 @@ try{
   await page.goto("http://127.0.0.1:"+server.address().port);
   await page.getByRole("button",{name:"Market School",exact:true}).click();
   await page.locator("[data-library]").click();
-  assert.equal(await page.locator("[data-list] h3").count(),17);
-  assert.equal(await page.locator("[data-open]").count(),34);
+  assert.equal(await page.locator("[data-list] details").count(),18);
+  assert.equal(await page.locator("[data-open]").count(),892);
+  await page.getByLabel("Search lessons").fill("12.603");
+  await page.locator('[data-open="m12c603"]').click();
+  await page.locator("[data-branch='2']").click();
+  assert.equal(await page.locator("[data-dial]").inputValue(),"2");
+  await page.locator("[data-library]").click();
+  await page.getByLabel("Module",{exact:true}).selectOption("labs");
   await page.getByLabel("Search lessons").fill("candle");
   await page.locator('[data-open="candle"]').click();
   await page.locator("[data-dial]").press("End");

@@ -419,27 +419,40 @@
     annuity: ["Find the annual rate that pays ₹2,500 each month.",5]
   };
 
+  const quickLabs = lessons.slice();
+  const course = window.buildMarketCourse(quickLabs,challenges,{
+    money, percent, rect, line, label, path, dot, mint, coral, plum, gold, ink
+  });
+  lessons.push(...course);
+  const byId = new Map(lessons.map(item=>[item.id,item]));
   const progressKey = "moneylens.school.v1";
   function readProgress() {
     try {
       const saved = JSON.parse(localStorage.getItem(progressKey));
       if (saved && Array.isArray(saved.passed)) return {
-        passed: [...new Set(saved.passed.filter(id=>lessons.some(item=>item.id===id)))],
+        passed: [...new Set(saved.passed.filter(id=>byId.has(id)))],
         id:saved.id, step:saved.step
       };
     } catch { /* Storage may be disabled. */ }
     return {passed:[]};
   }
   const progress = readProgress();
+  const complete = new Set(progress.passed);
+  function isComplete(item) {
+    return complete.has(item.id) || (item.labId && complete.has(item.labId));
+  }
+  function chapterCount() {
+    return course.filter(isComplete).length;
+  }
   const stepNames = ["Observe", "Experiment", "Your turn", "Check"];
   function currentLesson() {
-    return lessons.find(item => item.id === progress.id) || lessons[0];
+    return byId.get(progress.id) || course[0];
   }
 
   function invitation() {
     const lesson = currentLesson();
     return `<button class="school-invite" data-tab="learn" aria-label="Market School">
-      <span><small>MARKET SCHOOL · ${progress.passed.length} / ${lessons.length} COMPLETE</small>
+      <span><small>MARKET SCHOOL · ${chapterCount()} / ${course.length} CHAPTERS</small>
       <strong>${lesson.title}</strong><b>${progress.id ? "Continue learning" : "Try the first lesson"} <span aria-hidden="true">→</span></b></span>
       <svg viewBox="0 0 240 132" aria-hidden="true">
         ${[3,6,9].map(i=>line(0,i*12,240,i*12,"#d9d5c9","3 4")).join("")}
@@ -453,8 +466,8 @@
   function show(root,app) {
     let lesson = currentLesson();
     let step = progress.step || 0;
-    const route = location.hash.match(/^#learn\/([a-z]+)\/([1-4])$/);
-    const linked = route && lessons.find(item=>item.id===route[1]);
+    const route = location.hash.match(/^#learn\/([a-z0-9]+)\/([1-4])$/);
+    const linked = route && byId.get(route[1]);
     if (linked) {
       lesson = linked;
       step = Number(route[2])-1;
@@ -487,8 +500,9 @@
       const hint = find("[data-hint]");
       if (hint) {
         const target = challenges[lesson.id][1];
-        hint.textContent = value===target ? "✓ You found it" : value<target ? "Move right →" : "← Move left";
-        hint.classList.toggle("solved", value===target);
+        const solved = lesson.solved ? lesson.solved(value) : value===target;
+        hint.textContent = solved ? "✓ You found it" : value<target ? "Move right →" : "← Move left";
+        hint.classList.toggle("solved",solved);
       }
     }
 
@@ -512,40 +526,66 @@
       const dialog = find("dialog");
       const search = dialog.querySelector("input");
       const list = dialog.querySelector("[data-list]");
+      const modulePicker = dialog.querySelector("select");
+      const unfinished = dialog.querySelector('[type="checkbox"]');
+      const groups = modules.map(([topic],i)=>({
+        key:String(i+1), name:topic, items:course.filter(item=>item.module===i+1)
+      }));
+      groups.push({key:"labs",name:"Quick labs",items:quickLabs});
       function filter() {
         const term = search.value.trim().toLowerCase();
-        list.innerHTML = modules.map(([name],i)=>{
-          const matches = lessons.filter(item=>item.module===i+1 &&
-            [name,item.title,item.control,...item.steps.flat()].join(" ").toLowerCase().includes(term));
+        const selected = modulePicker.value;
+        list.innerHTML = groups.map(({key,name,items})=>{
+          if (selected && key!==selected) return "";
+          const matches = items.filter(item=>{
+            if (unfinished.checked && isComplete(item)) return false;
+            if (!term) return true;
+            const number = item.chapter ? `${item.module}.${item.chapter}` : "";
+            if (/^\d+\.\d+$/.test(term)) return term === number;
+            return [name,item.title,item.control,item.theme,...item.steps.flat()].join(" ").toLowerCase().includes(term);
+          });
           if (!matches.length) return "";
-          return `<section><h3>${name}</h3>${matches.map(item=>
-            `<button data-open="${item.id}" ${item === lesson ? 'aria-current="true"' : ""}>
-            ${item.title}<span>${progress.passed.includes(item.id)?"✓ Done":"→"}</span></button>`).join("")}</section>`;
-        }).join("") || "<p>No matching lessons. Try “profit” or “insurance”.</p>";
+          const expanded = selected || term || matches.includes(lesson);
+          const count = items.filter(isComplete).length;
+          return `<details ${expanded?"open":""}><summary>
+            <span>${key==="labs"?"":key+". "}${name}</span>
+            <span>${term || unfinished.checked ? matches.length+" found" : count+" / "+items.length}</span>
+          </summary>
+          <section>${matches.map(item=>`<button data-open="${item.id}" ${item===lesson?'aria-current="true"':""}>
+            <span class="chapter-id">${item.chapter || "Lab"}</span>
+            <b>${item.title}</b><span>${isComplete(item)?"✓ Done":"→"}</span>
+          </button>`).join("")}</section></details>`;
+        }).join("") || "<p>No matches. Change the module or search terms.</p>";
+        list.scrollTop = 0;
       }
+      modulePicker.onchange = unfinished.onchange = filter;
       search.oninput = filter;
       list.onclick = event=>{
         const button = event.target.closest("[data-open]");
         if (!button) return;
         dialog.close();
-        lesson = lessons.find(item=>item.id===button.dataset.open);
+        lesson = byId.get(button.dataset.open);
         step = 0;
         renderStep();
       };
       filter();
       dialog.showModal();
+      list.querySelector('[aria-current]')?.scrollIntoView({block:"nearest"});
     }
 
     function renderStep(scroll=true) {
       stop();
       save();
-      const index = lessons.indexOf(lesson);
+      const track = lesson.chapter ? course : quickLabs;
+      const index = track.indexOf(lesson);
+      const finished = track.filter(isComplete).length;
       const [name,slug] = modules[lesson.module-1];
       const [min,max,increment] = lesson.range;
       const quiz = step === 3;
       const [initial,title,text] = lesson.steps[Math.min(step,2)];
-      const next = lessons[(index+1)%lessons.length];
-      const passed = progress.passed.includes(lesson.id);
+      const next = track[(index+1)%track.length];
+      const passed = isComplete(lesson);
+      const source = lesson.chapter ? "chapter/"+lesson.slug : "module/"+slug;
       const address = `#learn/${lesson.id}/${step+1}`;
       if (location.hash !== address) {
         try { history.replaceState(null,"",address); }
@@ -553,14 +593,14 @@
       }
       root.innerHTML = `<div class="school">
         <header class="school-head"><button class="secondary" data-library>☰ &nbsp; All lessons</button>
-          <span data-count>${progress.passed.length} of ${lessons.length} complete</span>
-          <progress aria-label="Lessons complete" value="${progress.passed.length}" max="${lessons.length}"></progress>
+          <span data-count>${finished} of ${track.length} complete</span>
+          <progress aria-label="Lessons complete" value="${finished}" max="${track.length}"></progress>
         </header>
         <div class="school-layout">
           <section class="studio" aria-label="Interactive example">
-            <div class="studio-header"><span>${name}</span><span>Simulation</span></div>
+            <div class="studio-header"><span>${lesson.chapter ? lesson.module+"."+lesson.chapter+" · " : ""}${name}</span><span>${lesson.theme || "Simulation"}</span></div>
             <h2 tabindex="-1">${lesson.title}</h2>
-            <div class="school-plot"><svg role="img" aria-label="${lesson.title}" aria-describedby="readingNote" data-picture viewBox="0 0 440 240"></svg></div>
+            <div class="school-plot"><svg role="img" aria-label="${lesson.title}" aria-describedby="readingNote" data-picture viewBox="0 0 440 240" class="${lesson.scrub?"scrubbable":""}"></svg></div>
             <div class="school-controls">
               <label for="schoolDial">${lesson.control}</label><output for="schoolDial" data-reading></output>
               <input id="schoolDial" type="range" data-dial min="${min}" max="${max}" step="${increment}" value="${initial}">
@@ -578,20 +618,49 @@
                 <p role="status" class="verdict">${passed ? "Completed · "+lesson.why : ""}</p>` : `<p>${text}</p>`}
             </div>
             <div class="school-next"><button data-prev ${!step?"disabled":""}>← Back</button>
-              <button data-next ${quiz&&!passed?"disabled":""}>${quiz ? index===lessons.length-1 ? "All lessons" : "Next lesson" : step===2 ? "Test yourself" : "Next"} →</button></div>
-            <a href="https://zerodha.com/varsity/module/${slug}/" target="_blank" rel="noopener noreferrer">Explore this topic on Varsity ↗</a>
+              <button data-next ${quiz&&!passed?"disabled":""}>${quiz ? index===track.length-1 ? "All lessons" : "Next lesson" : step===2 ? "Test yourself" : "Next"} →</button></div>
+            <a href="https://zerodha.com/varsity/${source}/" target="_blank" rel="noopener noreferrer">${lesson.chapter?"Read this chapter":"Explore this topic"} on Varsity ↗</a>
           </section>
         </div>
         <footer><span>${storageAvailable ? "Progress saved on this device" : "Progress is available for this visit only"}</span>
           <button data-charts>Open Market Pulse ↗</button></footer>
         <dialog class="school-library" aria-label="Lesson library">
           <header><h2>All lessons</h2><form method="dialog"><button aria-label="Close lessons">×</button></form></header>
-          <input type="search" placeholder="Search topics or lessons" aria-label="Search lessons">
+          <input type="search" placeholder="Search 858 chapters and 34 quick labs" aria-label="Search lessons">
+          <div class="course-filter"><select aria-label="Module"><option value="">All 17 modules</option>
+            ${modules.map(([topic],i)=>`<option value="${i+1}">${i+1}. ${topic}</option>`).join("")}
+            <option value="labs">Quick labs</option></select>
+            <label><input type="checkbox"> Unfinished</label></div>
           <div data-list></div>
         </dialog>
       </div>`;
       find("[data-play]").onclick = play;
       find("[data-dial]").oninput = ()=>{stop();draw();};
+      if (lesson.scrub) {
+        const plot = find("[data-picture]");
+        const scrub = event => {
+          const point = new DOMPoint(event.clientX,event.clientY).matrixTransform(plot.getScreenCTM().inverse());
+          const fraction = Math.max(0,Math.min(1,(point.x-39)/362));
+          find("[data-dial]").value = Math.round(min+(max-min)*fraction);
+          draw();
+        };
+        plot.onpointerdown = event => {
+          stop();
+          plot.setPointerCapture(event.pointerId);
+          scrub(event);
+        };
+        plot.onpointermove = event => {
+          if (plot.hasPointerCapture(event.pointerId)) scrub(event);
+        };
+      }
+      find("[data-picture]").onclick = event=>{
+        const branch = event.target.closest("[data-branch]");
+        if (branch) {
+          stop();
+          find("[data-dial]").value = branch.dataset.branch;
+          draw();
+        }
+      };
       find("[data-reset]").onclick = ()=>{
         stop();
         find("[data-dial]").value = initial;
@@ -601,7 +670,7 @@
       find("[data-charts]").onclick = ()=>app.navigate("market");
       find("[data-prev]").onclick = ()=>{step--;renderStep();};
       find("[data-next]").onclick = ()=>{
-        if (quiz && index===lessons.length-1) return catalog();
+        if (quiz && index===track.length-1) return catalog();
         if (quiz) { lesson=next; step=0; }
         else step++;
         renderStep();
@@ -615,10 +684,13 @@
         button.dataset.result = correct ? "right" : "wrong";
         find(".verdict").textContent = correct ? "Correct. "+lesson.why : "Try again. "+lesson.why;
         if (!correct) return;
-        if (!progress.passed.includes(lesson.id)) progress.passed.push(lesson.id);
+        complete.add(lesson.id);
+        if (lesson.labId) complete.add(lesson.labId);
+        progress.passed = [...complete];
         save();
-        find("[data-count]").textContent = `${progress.passed.length} of ${lessons.length} complete`;
-        find("progress").value = progress.passed.length;
+        const count = track.filter(isComplete).length;
+        find("[data-count]").textContent = `${count} of ${track.length} complete`;
+        find("progress").value = count;
         find("[data-next]").disabled = false;
         root.querySelectorAll("[data-answer]").forEach(answer=>answer.disabled=true);
       });

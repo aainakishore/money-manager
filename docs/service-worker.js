@@ -1,8 +1,8 @@
-const CACHE_NAME = "money-lens-bc4243ad5776";
+const CACHE_NAME = "money-lens-6be2e65892d0";
 const ASSETS = [
   "./index.html", "./vendor/jsQR.js", "./manifest.webmanifest",
   "./icons/icon-192.png", "./icons/icon-512.png",
-  ...["styles.css", "school.css", "school.js", "app.js", "market.js", "tools.js"]
+  ...["styles.css", "school.css", "chapters.js", "course.js", "school.js", "app.js", "market.js", "tools.js"]
     .map(name => `./${name}?v=${CACHE_NAME}`)
 ];
 
