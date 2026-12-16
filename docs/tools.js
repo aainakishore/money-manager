@@ -48,84 +48,6 @@
     if (document.hidden && privacyEnabled()) showPrivacyCover();
   });
 
-  function market(root) {
-    root.innerHTML = `
-      <section class="card">
-        <h2>India and world markets</h2>
-        <p class="page-subtitle">Prices and charts from TradingView. Availability and delays vary by market.</p>
-        <div data-feed></div>
-        <p><a href="https://www.tradingview.com/markets/" target="_blank" rel="noopener noreferrer">Open TradingView markets</a></p>
-      </section>
-      <section class="card">
-        <h2>Economic releases</h2>
-        <ul class="tool-sources">
-          <li><a href="https://www.rbi.org.in/" target="_blank" rel="noopener noreferrer">RBI policy and the rupee</a></li>
-          <li><a href="https://www.mospi.gov.in/" target="_blank" rel="noopener noreferrer">India inflation and GDP</a></li>
-          <li><a href="https://www.nseindia.com/" target="_blank" rel="noopener noreferrer">NSE indices and disclosures</a></li>
-        </ul>
-      </section>
-      <section class="card">
-        <h2>Scenario lab</h2>
-        <p class="page-subtitle">Change the inputs to explore hypothetical moves.</p>
-        <form class="tool-fields">
-          <label>Oil price change %<input name="oil" type="number" step="any" min="-100" value="5"></label>
-          <label>USD/INR change %<input name="fx" type="number" step="any" min="-100" value="2"></label>
-          <label>Annual volatility %<input name="vol" type="number" step="any" min="0" value="15"></label>
-          <label>Days<input name="days" type="number" step="1" min="1" value="30"></label>
-          <label>Nominal rate %<input name="nominal" type="number" step="any" min="-99.99" value="6"></label>
-          <label>Inflation %<input name="inflation" type="number" step="any" min="-99.99" value="4"></label>
-        </form>
-        <p aria-live="polite" data-scenario></p>
-      </section>`;
-    const feed = root.querySelector("[data-feed]");
-    if (navigator.onLine) {
-      const widget = new URL("https://www.tradingview-widget.com/embed-widget/market-overview/?locale=en");
-      widget.hash = encodeURIComponent(JSON.stringify({
-        colorTheme: "dark", isTransparent: true, width: "100%", height: 500,
-        showChart: true, showSymbolLogo: false, dateRange: "3M",
-        tabs: [
-          {title:"India", symbols:[
-            {s:"NSE:NIFTY", d:"Nifty 50"}, {s:"BSE:SENSEX", d:"Sensex"},
-            {s:"NSE:BANKNIFTY", d:"Bank Nifty"}, {s:"NSE:INDIAVIX", d:"India VIX"}
-          ]},
-          {title:"Global", symbols:[
-            {s:"FOREXCOM:SPXUSD", d:"S&P 500 proxy"}, {s:"FOREXCOM:NSXUSD", d:"Nasdaq 100 proxy"},
-            {s:"INDEX:NKY", d:"Nikkei 225"}
-          ]},
-          {title:"FX & commodities", symbols:[
-            {s:"FX_IDC:USDINR", d:"USD / INR"}, {s:"TVC:USOIL", d:"WTI crude"}, {s:"TVC:GOLD", d:"Gold"}
-          ]}
-        ]
-      }));
-      const frame = document.createElement("iframe");
-      frame.title = "TradingView quotes for India and world markets";
-      frame.className = "market-feed";
-      // Load the provider's document on its own origin so it cannot access MoneyLens storage.
-      frame.referrerPolicy = "no-referrer";
-      frame.src = widget.href;
-      feed.append(frame);
-    } else {
-      feed.textContent = "Connect to the internet to load market quotes.";
-    }
-    const form = root.querySelector("form");
-    function updateScenario() {
-      const fields = Array.from(form.querySelectorAll("input"));
-      const result = root.querySelector("[data-scenario]");
-      if (fields.some(field => !field.value || !field.validity.valid)) {
-        result.textContent = "Enter valid values for all six inputs.";
-        return;
-      }
-      const [oil, fx, vol, days, nominal, inflation] = fields.map(field => field.valueAsNumber);
-      const oilCost = ((1 + oil / 100) * (1 + fx / 100) - 1) * 100;
-      const move = vol * Math.sqrt(days / 365);
-      const real = ((1 + nominal / 100) / (1 + inflation / 100) - 1) * 100;
-      result.textContent = `Oil cost in rupees ${oilCost.toFixed(2)}% · Approximate volatility ±${move.toFixed(2)}% · Real rate ${real.toFixed(2)}%`;
-    }
-    form.addEventListener("input", updateScenario);
-    form.onsubmit = event => event.preventDefault();
-    updateScenario();
-  }
-
   function coach(root, app) {
     root.innerHTML = `
       <section class="card">
@@ -342,7 +264,7 @@
     root.querySelector("[data-sync]").onclick = app.sync;
   }
 
-  const screens = {market, coach, portfolio, bills, sources, security};
+  const screens = {market: window.MoneyLensMarket.show, coach, portfolio, bills, sources, security};
   window.MoneyLensTools = {
     entries,
     extraPages,

@@ -18,9 +18,10 @@ await new Promise(r=>server.listen(0,"127.0.0.1",r));
 let browser;
 try{
  browser=await webkit.launch({headless:true});
- for(const width of [320,375,393,430,1024]){
+ for(const width of [320,375,393,430,1024,1440]){
   const context=await browser.newContext({viewport:{width,height:820},isMobile:width<700,hasTouch:width<700,deviceScaleFactor:2,serviceWorkers:"block"});
   const page=await context.newPage();
+  await page.route("https://www.tradingview-widget.com/**", route => route.fulfill({body:"Market chart test fixture"}));
   await page.goto("http://127.0.0.1:"+server.address().port);
   await page.locator('[data-tab="orders"]').click();
   assert.equal(await page.locator("#orderFilterDetails").getAttribute("open"),null);
@@ -90,11 +91,38 @@ try{
   await page.getByRole("button",{name:"Market Pulse"}).click();
   const quotes = new URL(await page.locator(".market-feed").getAttribute("src"));
   assert.equal(quotes.origin, "https://www.tradingview-widget.com");
-  assert.equal(JSON.parse(decodeURIComponent(quotes.hash.slice(1))).tabs[0].symbols[0].s, "NSE:NIFTY");
+  assert.equal(JSON.parse(decodeURIComponent(quotes.hash.slice(1))).symbol, "BSE:SENSEX");
+  await page.getByLabel("Interval", {exact:true}).selectOption("W");
+  const weekly = new URL(await page.locator(".market-feed").getAttribute("src"));
+  assert.equal(JSON.parse(decodeURIComponent(weekly.hash.slice(1))).interval, "W");
+  await page.getByLabel("Chart type").selectOption("quick");
+  const overview = new URL(await page.locator(".market-feed").getAttribute("src"));
+  assert.match(overview.pathname, /market-overview/);
+  await page.getByLabel("Instrument", {exact:true}).selectOption("NSE:NIFTY");
+  assert.equal(await page.locator(".market-feed").count(),0);
+  assert.match(await page.getByRole("link",{name:"Open full chart"}).getAttribute("href"),/symbol=NSE%3ANIFTY/);
+  assert.ok(await page.getByRole("link",{name:"Open NSE market data"}).isVisible());
+  await page.getByRole("button",{name:"Learn the basics"}).click();
+  await page.getByRole("button",{name:"Session 3",exact:true}).click();
+  assert.match(await page.locator("[data-candle-result]").textContent(),/Closed ₹5 lower/);
   await page.locator('[name="oil"]').fill("10");
   await page.locator('[name="fx"]').fill("10");
   assert.match(await page.locator("[data-scenario]").textContent(),/21\.00%/);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),width+"px market overflow");
+  await page.getByRole("button",{name:"Nifty 50 NSE:NIFTY"}).click();
+  await page.locator("[data-market-save]").click();
+  assert.equal(await page.getByRole("button",{name:"Nifty 50 NSE:NIFTY"}).count(),0);
+  await page.locator(".tool-back").click();
+  await page.getByRole("button",{name:"Market Pulse"}).click();
+  assert.equal(await page.getByRole("button",{name:"Nifty 50 NSE:NIFTY"}).count(),0);
+  if (width===393) {
+   await context.setOffline(true);
+   await page.getByRole("button",{name:"Reload chart"}).click();
+   assert.match(await page.locator("[data-feed]").textContent(),/offline/);
+   await context.setOffline(false);
+   await page.getByRole("button",{name:"Reload chart"}).click();
+   assert.equal(await page.locator(".market-feed").count(),1);
+  }
   await page.locator(".tool-back").click();
   await page.getByRole("button",{name:"Spending coach"}).click();
   await page.getByRole("button",{name:"This month",exact:true}).click();

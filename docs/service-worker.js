@@ -1,10 +1,11 @@
-const CACHE_NAME = "money-lens-1514b9add93c";
+const CACHE_NAME = "money-lens-5bda8dcf0347";
 const ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./tools.js",
+  "./market.js",
   "./vendor/jsQR.js",
   "./manifest.webmanifest",
   "./icons/icon-192.png",

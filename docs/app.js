@@ -1466,17 +1466,17 @@ function dashboard() {
     .sort((a,b) => (b.date || "").localeCompare(a.date || "")).slice(0,3);
 
   return `
-    <header class="native-page-heading"><h1 class="screen-title">MoneyLens</h1><div class="actions">
-      <button class="secondary" data-scan-pay>Scan and Pay</button>
+    <header class="native-page-heading"><h1 class="screen-title">Home</h1><div class="actions">
+      <button class="primary" data-scan-pay>Scan and Pay</button>
       <button class="secondary" data-tab="household">Household plan</button>
+      <button class="secondary home-market" data-tab="market">Market Pulse <span aria-hidden="true">↗</span></button>
     </div></header>
-    <div class="month-switch">
+    <section class="card dashboard-spending">
+    <div class="spending-heading"><div class="eyebrow">Recorded spending</div><div class="month-switch">
       <button class="secondary" data-month-step="-1" aria-label="Previous month">‹</button>
       <button class="secondary" data-month-step="0" aria-label="Return to this month">${dashboardMonthDate().toLocaleDateString("en-IN",{month:"long",year:"numeric"})}</button>
       <button class="secondary" data-month-step="1" aria-label="Next month">›</button>
-    </div>
-    <section class="card dashboard-spending">
-      <div class="eyebrow">Recorded spending</div>
+    </div></div>
       <div class="hero-row"><div class="total">${fmt(total)}</div></div>
       <div class="metrics">
         <div class="metric"><strong>${ordersCount}</strong><span>Expenses</span></div>
@@ -1484,9 +1484,10 @@ function dashboard() {
         <div class="metric"><strong>${rows.filter(tx => tx.items?.length).length}</strong><span>With items</span></div>
       </div>
     </section>
+    <div class="dashboard-grid">
     <section class="card">
       <div class="section-label">By category</div>
-      <div class="category-grid">
+      ${categories.length ? `<div class="category-grid">
         ${renderDonut(categories, total)}
         <div>
           ${categories.slice(0, 5).map(cat => `
@@ -1498,20 +1499,21 @@ function dashboard() {
               <div class="amount">${fmt(cat.value)}</div>
             </div>`).join("")}
         </div>
-      </div>
+      </div>` : '<p class="page-subtitle">Add a purchase to see where your money went this month.</p><button class="secondary dashboard-add" data-tab="import">Add a transaction</button>'}
     </section>
-    <section class="card">
+    ${merchants.length ? `<section class="card">
       <div class="section-label">Top merchants</div>
       ${merchants.map(m => `
         <div class="merchant-bar">
           <div class="bar-head"><span>${esc(m.name)}</span><strong>${fmt(m.value)}</strong></div>
           <div class="bar-track"><div class="bar-fill" style="width:${(m.value / maxM) * 100}%;background:${m.color}"></div></div>
         </div>`).join("")}
-    </section>
+    </section>` : ""}
     <section class="card">
       <div class="section-label">Recent transactions</div>
       ${recent.map(tx => transactionRow(tx)).join("") || '<p class="page-subtitle">No transactions this month.</p>'}
-    </section>`;
+    </section>
+    </div>`;
 }
 
 // ─── Orders screen ────────────────────────────────────────────────────────────
@@ -1781,7 +1783,7 @@ function render() {
   const toolTitle = tools?.entries.find(([id]) => id === state.tab)?.[1];
   document.querySelector("#app").innerHTML = `
     <div class="app-shell"><div class="phone">
-      <header class="status"><span>MoneyLens</span><span class="workspace-label">Personal finance</span></header>
+      <header class="status"><span class="wordmark"><span class="brand-mark" aria-hidden="true">◔</span>MoneyLens</span></header>
       <main class="main">
         <section class="screen ${state.tab === "dashboard" ? "active" : ""}" id="dashboard">${dashboard()}</section>
         ${state.tab==="household" ? '<section class="screen active" id="household"></section>' : ""}
