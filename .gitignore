@@ -14,3 +14,11 @@ xcuserdata/
 graphify-out/.graphify_python
 graphify-out/.graphify_root
 
+
+# Device-only financial data and exports
+*.mlbackup
+*.enc
+*.rtf
+moneylens-*.csv
+MoneyLens-*.txt
+node_modules/

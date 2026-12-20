@@ -1054,3 +1054,101 @@ dialog.upi-dialog {padding:18px; grid-template-columns:minmax(0,1fr); background
     linear-gradient(135deg,var(--muted) 50%,transparent 50%) right 9px center/5px 5px no-repeat,var(--screen);
 }
 #household .plan-row select {padding-right:25px}
+
+/* Payment sheet and on-device bank review */
+dialog:is(.bank-sheet,.merchant-sheet,.upi-dialog) {
+  margin:auto; padding:18px; width:min(460px,94vw); max-width:94vw;
+  max-height:90dvh; overflow:auto; overscroll-behavior:contain; border:1px solid var(--border);
+  border-radius:23px; background:var(--card); color:var(--text);
+  box-shadow:0 25px 90px #02091499; overflow-wrap:anywhere;
+}
+dialog:is(.bank-sheet,.merchant-sheet,.upi-dialog)::backdrop {background:#040c18aa;backdrop-filter:blur(6px)}
+dialog:is(.bank-sheet,.merchant-sheet,.upi-dialog) h2 {font-size:21px;letter-spacing:-.6px;margin:0}
+dialog:is(.bank-sheet,.merchant-sheet,.upi-dialog) .flex-title {display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0}
+.scan-live {
+  display:grid;grid-template-columns:auto 1fr auto;gap:15px;align-items:center;
+  color:#113528;text-align:left;letter-spacing:-.4px;font-weight:750;font-size:18px;
+  border:0;background:linear-gradient(115deg,#a2e9c6,#9ddfe1);padding:19px 16px;border-radius:17px;
+}
+.scan-live small {display:block;margin-top:5px;font-weight:520;font-size:13px}
+.scan-live:disabled {opacity:.65}
+.scan-beam {stroke:#147463}
+.upi-dialog [data-payee] {font-size:18px;line-height:1.4}
+.pay-switch {padding:6px;background:none;border:none;color:var(--teal);min-height:44px;font-weight:600;font-size:14px}
+.upi-dialog [data-handoff][aria-disabled=true] {display:none}
+.bank-sheet[open] {display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto auto minmax(0,1fr) auto;gap:12px;width:min(560px,94vw)}
+.bank-sheet p {font-size:14px;line-height:1.45;margin:0;color:var(--muted)}
+.bank-sheet p:empty,.bank-list:empty {display:none}
+.bank-sheet .file-button {justify-content:center;overflow:hidden}
+.bank-list {overflow:auto;max-height:52dvh;min-height:116px;overscroll-behavior:contain}
+.bank-list label {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:13px 0;border-top:1px solid var(--border);font-size:14px;cursor:pointer}
+.bank-list small {display:block;color:var(--muted);margin-top:5px;font-size:12px}
+.bank-list .bank-match {color:#f4bf7d}
+.bank-list strong {font-variant-numeric:tabular-nums}
+.bank-list input,.merchant-sheet .check-line input {min-height:0;width:20px;height:20px;accent-color:var(--teal);margin:0}
+.merchant-sheet .expense-editor {padding:0;grid-template-columns:minmax(0,1fr)}
+.merchant-sheet .check-line {display:flex;align-items:center;gap:12px;font-size:14px;min-height:40px;color:var(--text)}
+.merchant-sheet .check-line input {flex-shrink:0}
+.merchant-sheet p {margin:0}
+.merchant-sheet p:empty {display:none}
+.merchant-sheet .category-fields {grid-template-columns:minmax(0,1fr)}
+/* Keep amount and merchant on one line, with an editable label underneath. */
+.expenses-heading .flex-title {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.expenses-heading .screen-title {margin:0}
+.expenses-heading .page-subtitle {margin-top:3px}
+#orders .expense-toolbar {grid-template-columns:1fr 1fr}
+#orders .order-summary {padding:14px;border:1px solid var(--border);background:linear-gradient(105deg,var(--card),#1e3441);border-radius:16px;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+#orders .order-summary>div:first-child {grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:10px}
+#orders .order-summary .summary-label {margin:0;min-height:0}
+#orders #orderCount {font-size:13px;font-weight:550}
+#orders .summary-total:nth-child(2) {text-align:left}
+#orders .summary-total strong {font-size:clamp(17px,4.8vw,24px);letter-spacing:-.5px;margin-top:3px}
+#orderTotal {color:#ffc19e}
+.inflow .tx-amount,.bank-list .inflow {color:var(--teal)}
+.order-entry .tx-row {padding:14px 0;align-items:start;row-gap:0}
+.order-entry .tx-meta {min-width:0;display:grid;gap:5px;grid-row:1/3;grid-column:2;justify-items:start}
+.order-entry .tx-icon {border-radius:13px;display:grid;place-items:center;font-size:18px;font-weight:650}
+.order-entry .tx-meta strong {max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.25px}
+.order-entry .tx-date {color:var(--muted);font-variant-numeric:tabular-nums}
+.order-entry .tx-amount {line-height:1.35;letter-spacing:-.25px}
+.order-entry .tx-delete {color:var(--muted);font-size:21px;margin:0 -10px -8px 0}
+.category-pill {text-align:left;min-height:34px;border:none;border-radius:10px;padding:7px 10px;max-width:100%;font-size:12px;font-weight:630;background:#71dabb18;color:var(--teal);overflow-wrap:anywhere}
+.category-pill.review {color:#ffcb91;background:#ffb46917}
+.category-pill::after {content:" ⌄";margin-left:4px}
+.category-pill:hover {box-shadow:inset 0 0 0 1px currentColor}
+@media(min-width:780px) {
+  #orders .expense-toolbar {grid-template-columns:repeat(4,minmax(0,1fr))}
+  #orders .order-summary {grid-template-columns:1fr 1fr 1fr;padding:18px 24px}
+  #orders .order-summary>div:first-child {display:block;grid-column:1;border:0;padding:0}
+  #orders #orderCount {font-size:20px;margin-top:5px}
+  #orders .summary-total:nth-child(2) {text-align:right}
+  .order-entry .tx-row {align-items:center;column-gap:16px}
+  .order-entry .tx-meta {grid-row:1;grid-template-columns:1fr minmax(120px,36%);align-items:center}
+  .order-entry .tx-meta .tx-date,.order-entry .tx-meta strong {grid-column:1}
+  .order-entry .tx-meta .category-pill {grid-column:2;grid-row:1/3}
+  .order-entry .tx-meta:has(.category-pill) .tx-category {grid-column:1}
+  .order-entry .tx-delete {margin:0}
+}
+@media(prefers-reduced-motion:no-preference) {
+  dialog:is(.upi-dialog,.merchant-sheet,.bank-sheet)[open] {animation:sheet-in .2s ease-out}
+  .scan-beam {animation:scan-line 1.2s ease-in-out alternate 2}
+  @keyframes sheet-in {from {opacity:.3;transform:translateY(14px)}}
+  @keyframes scan-line {0% {transform:translateY(-13px)}100% {transform:translateY(13px)}}
+}
+
+#orders .order-filters {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:0;background:none;border:0;box-shadow:none}
+#orders .filter-details {margin:0;padding:0;border:0}
+#orders .filter-details summary {padding:0 14px;background:var(--card-strong);border:1px solid var(--border)}
+#orders .filter-details[open] {grid-column:1/-1}
+#orders .filter-details[open] .filter-grid {padding:12px}
+#orders .review-filter {display:block;border:1px solid #e0ae6e4d;background:#ebb3720c;color:#ffcd97;padding:8px 15px;min-height:42px;border-radius:22px;font-size:13px;margin:0 0 12px;font-weight:600}
+#orders .review-filter[aria-pressed=true] {background:#ffcd97;color:#392618}
+#orders .review-filter[aria-pressed=true]::after {content:"  ×"}
+.bank-sheet .unlock-transfer {display:flex;align-items:end;gap:10px}
+.unlock-transfer label {display:grid;min-width:0;gap:6px;font-size:13px}
+.unlock-transfer input {min-width:0;font-size:16px;background:var(--card-strong);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:10px;height:46px}
+dialog.bank-sheet[open]:has(.unlock-transfer:not([hidden])) {grid-template-rows:auto}
+dialog:is(.upi-dialog,.merchant-sheet,.bank-sheet)[open] {align-content:start;height:fit-content}
+#orders .order-filters .order-search-label {grid-column:auto}
+#orders .order-filters:has(details[open]) .order-search-label {grid-column:1/-1}
+dialog:is(.merchant-sheet,.bank-sheet):not([open]) {display:none}

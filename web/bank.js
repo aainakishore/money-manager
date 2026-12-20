@@ -1,0 +1,89 @@
+// Local, read-only extraction of confirmed ICICI bank alerts. Never execute RTF
+// fields, resolve URLs, or carry the message body into the transaction store.
+(() => {
+  function plainText(source) {
+    if (source.length > 2_000_000) throw Error("Choose a text file under 2 MB.");
+    if (!source.trimStart().startsWith("{\\rtf")) return source;
+    const stack = [];
+    let hidden = false, out = "";
+    const tokens = /\{|\}|\\(?:'[\da-f]{2}|[a-z]+-?\d* ?|[\s\S])|[^{}\\]+/gi;
+    for (const [part] of source.matchAll(tokens)) {
+      if (part === "{") { stack.push(hidden); continue; }
+      if (part === "}") { hidden = stack.pop() ?? false; continue; }
+      if (/^\\(?:\*|(?:fonttbl|colortbl|stylesheet|info|field|object|pict|header|footer|datastore|filetbl|xmlopen)\b)/i.test(part)) hidden = true;
+      if (hidden) continue;
+      if (!part.startsWith("\\")) out += part;
+      else if (/^\\(?:par|line|tab|\r|\n|~)/.test(part)) out += " ";
+      else if (/^\\'/.test(part)) out += String.fromCharCode(parseInt(part.slice(2),16));
+      else if (/^\\[{}\\]/.test(part)) out += part[1];
+      else if (/^\\u-?\d/.test(part)) out += String.fromCharCode(parseInt(part.slice(2),10));
+    }
+    return out;
+  }
+
+  function dateOf(value) {
+    const [day,month,year]=value.toLowerCase().split("-");
+    const n="jan feb mar apr may jun jul aug sep oct nov dec".split(" ").indexOf(month);
+    const date=new Date(Date.UTC(year.length===2?2000+Number(year):Number(year),n,Number(day)));
+    if(n<0 || date.getUTCDate()!==Number(day))throw Error("Check the dates in this file.");
+    return date.toISOString().slice(0,10);
+  }
+  async function stamp(value) {
+    const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));
+    return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+  }
+  async function read(source) {
+    const text=plainText(source).replace(/\s+/g," ");
+    const found=[];
+    function match(regex,extract) {
+      for (const m of text.matchAll(regex)) {
+        const [date,amount,merchant,kind,ref,count]=extract(m);
+        const value=Number(amount.replaceAll(",",""));
+        if(!Number.isFinite(value)||value<=0||!Number.isSafeInteger(Math.round(value*100))||!merchant.trim())continue;
+        found.push({index:m.index,date:dateOf(date),amount:value,merchant:merchant.trim(),kind,ref,count});
+      }
+    }
+    match(/\bICICI Bank Acct X+\d+ debited for Rs\.? ([\d,]+(?:\.\d{1,2})?) on (\d{1,2}-[a-z]{3}-\d{2,4}); (.{1,90}?) credited\. UPI:\s*(\d+)/gi,
+      m=>[m[2],m[1],m[3],"UPI",m[4]]);
+    match(/\bRs\.? ([\d,]+(?:\.\d{1,2})?) (?:successfully )?debited from ICICI Bank (?:Savings Account )?X+\d+ on (\d{1,2}-[a-z]{3}-\d{2,4}) towards (.{1,90}?) (?:via UPI AutoPay mandate\s*\. RRN:|for UPI Mandate AutoPay Retrieval Ref No\.)\s*(\d+)/gi,
+      m=>[m[2],m[1],m[3],"AutoPay",m[4]]);
+    match(/\bICICI Bank Account X+\d+ credited:\s*Rs\.? ([\d,]+(?:\.\d{1,2})?) on (\d{1,2}-[a-z]{3}-\d{2,4})\. Info (.{1,120}?)\. Available Balance/gi,m=>{
+      const info=m[3], sender=/^NEFT-/i.test(info)?info.split("-").slice(2).join("-"):info.split("*")[1];
+      return [m[2],m[1],sender||"Bank transfer","Credit",info];
+    });
+    match(/\bAcct X+\d+ is credited with Rs\.? ([\d,]+(?:\.\d{1,2})?) on (\d{1,2}-[a-z]{3}-\d{2,4}) from (.{1,90}?)\. UPI:\s*(\d+)/gi,
+      m=>[m[2],m[1],m[3],"Credit",m[4]]);
+    match(/\b(?:Rs\.?|INR) ([\d,]+(?:\.\d{1,2})?) spent (?:on|using) ICICI Bank Card X+\d+ on (\d{1,2}-[a-z]{3}-\d{2,4}) (?:at|on) (.{1,90}?)\. Avl/gi,
+      m=>[m[2],m[1],m[3],"Card"]);
+    match(/\brefund of Rs\.? ([\d,]+(?:\.\d{1,2})?) credited to (?:your )?ICICI Bank Credit Card X+\d+ on (\d{1,2}-[a-z]{3}-\d{2,4})/gi,m=>{
+      const lead=text.slice(Math.max(0,m.index-60),m.index).trim();
+      const name=lead.match(/(?:^|[.\d] )([A-Z][A-Z &-]{2,30})$/)?.[1];
+      return [m[2],m[1],name||"Card refund","Refund"];
+    });
+    match(/\bcarried out (\d+) transactions? worth Rs\.? ([\d,]+(?:\.\d{1,2})?) using your UPI Lite Wallet\/s on (\d{1,2}-[a-z]{3}-\d{2,4})-ICICI Bank/gi,
+      m=>[m[3],m[2],"UPI Lite","Lite",null,Number(m[1])]);
+    const seen=new Set(),rows=[];
+    for(const {date,amount,merchant,kind,ref,count} of found.sort((a,b)=>a.index-b.index)){
+      const fingerprint=await stamp(JSON.stringify([kind,date,amount,ref||merchant.toLowerCase(),count]));
+      if(seen.has(fingerprint))continue;
+      seen.add(fingerprint);
+      const creditKind=kind==="Refund"?"Refund":kind==="Credit"?"Other credit":null;
+      rows.push({id:crypto.randomUUID(),merchant,date,amount,source:"paymentNotification",items:[],
+        bankFingerprint:fingerprint,bankChannel:kind,...(count?{liteSummaryCount:count,paymentApp:"UPI Lite summary · "+count}:{}),...(creditKind?{creditKind}:{})});
+    }
+    return {rows,repeated:found.length-rows.length};
+  }
+  function review(rows,existing) {
+    const prior=new Set(existing.map(t=>t.bankFingerprint).filter(Boolean));
+    const ids=new Set(existing.map(t=>t.id?.toLowerCase()));
+    // Preserve distinct payments of the same value. Only match each manual entry once.
+    const manual=existing.filter(t=>!t.bankFingerprint && !t.liteTopUp && !t.liteFundingID);
+    return rows.map(row=>{
+      if(prior.has(row.bankFingerprint)||ids.has(row.id.toLowerCase()))return {row,known:true};
+      const index=manual.findIndex(t=>t.date===row.date && Math.round(t.amount*100)===Math.round(row.amount*100)
+        && Boolean(t.creditKind)===Boolean(row.creditKind) && Boolean(t.liteSummaryCount)===Boolean(row.liteSummaryCount));
+      return {row,possible:index<0?null:manual.splice(index,1)[0]};
+    });
+  }
+  globalThis.MoneyLensBank={read,review};
+})();

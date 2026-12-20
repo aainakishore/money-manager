@@ -166,7 +166,7 @@ try{
     await page.locator('[data-tab="orders"]').click();
     await page.locator("[data-pay-retry]").click();
     assert.equal(await page.locator("[data-handoff]").getAttribute("href"),first[0]);
-    await page.locator("[data-pay-app]").selectOption("upi");
+    await page.locator("[data-switch-pay]").click();
     assert.match(await page.locator("[data-handoff]").getAttribute("href"),/^upi:\/\/pay/);
     await page.locator("[data-finish]").click();
     page.once("dialog",dialog=>dialog.accept());
@@ -289,6 +289,28 @@ try{
   assert.equal(await page.locator("#app").getAttribute("inert"),"");
   await page.getByRole("button",{name:"Show MoneyLens"}).click();
   assert.equal(await page.locator("#app").getAttribute("inert"),null);
+  if(width===393){
+    await page.locator('[data-tab="orders"]').click();
+    const fixture={name:"alerts.txt",mimeType:"text/plain",buffer:Buffer.from("ICICI Bank Acct XX0000 debited for Rs. 9.02 on 05-Feb-26; demo@bank credited. UPI: 000001")};
+    const choose=async()=>{
+      await page.click("#orders [data-bank]");
+      await page.locator('.bank-sheet input[type=file]').setInputFiles(fixture);
+    };
+    await choose();
+    await page.click(".bank-sheet [data-add]");
+    await page.click("#reviewOnly");
+    await page.locator(".order-entry").filter({hasText:"demo@bank"}).locator("[data-relabel]").click();
+    await page.fill("[data-alias]","Example books");
+    await page.selectOption(".merchant-sheet [data-category]","Education");
+    await page.check("[data-remember]");
+    await page.click(".merchant-sheet .primary");
+    await page.reload();
+    await page.click('[data-tab="orders"]');
+    assert.equal(await page.locator(".order-entry").filter({hasText:"Example books"}).count(),1);
+    await choose();
+    await page.locator(".bank-sheet [role=status]").filter({hasText:"already imported"}).waitFor();
+    assert.equal(await page.locator(".bank-list input").count(),0);
+  }
   console.log("WebKit layout and expense interactions passed at "+width+"px");
   await context.close();
  }

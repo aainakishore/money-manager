@@ -170,3 +170,44 @@ test("restore rejects stale or malformed snapshots and rolls back after a failed
    assert.deepEqual(run("backupSnapshot()"),before);
  } finally {ctx.localStorage.setItem=write;}
 });
+
+vm.runInContext(readFileSync(new URL("../web/bank.js",import.meta.url),"utf8"),ctx);
+test("local alert reader omits balances and references, keeps separate payments and skips repeats",async()=>{
+ const alert="ICICI Bank Acct XX0000 debited for Rs. 16.75 on 02-Jan-26; Example Cafe credited. UPI: 000111";
+ const lite="You carried out 2 transactions worth Rs. 12.00 using your UPI Lite Wallet/s on 02-Jan-26-ICICI Bank";
+ const body=["{\\rtf1",alert,alert.replace("000111","000222"),alert,lite,lite,
+   "Your payment request was declined.", "Acct XX0000 is credited with Rs. 2.50 on 03-Jan-26 from Example. UPI: 123000",
+   "Refund of Rs. 1.00 credited to your ICICI Bank Credit Card XX0000 on 04-Jan-26",
+   "ICICI Bank Account XX0000 credited: Rs. 3,200.00 on 06-Jan-26. Info NEFT-test-Example. Available Balance 100000", "}"].join("\\par ");
+ const {read,review}=ctx.MoneyLensBank;
+ const {rows,repeated}=await read(body);
+ assert.equal(repeated,2);
+ assert.equal(rows.length,6);
+ assert.equal(rows[2].liteSummaryCount,2);
+ assert.equal(rows[4].creditKind,"Refund");
+ assert.equal(rows[5].amount,3200);
+ assert.doesNotMatch(JSON.stringify(rows.map(x=>x.merchant)),/Balance|000111|XX0000/);
+ assert.ok(review((await read(body)).rows,rows).every(x=>x.known));
+ const existing=[{amount:16.75,date:"2026-01-02",merchant:"Another name"}];
+ assert.equal(review(rows,existing).filter(x=>x.possible).length,1);
+});
+test("Lite totals fill only the part left after itemised payments, including CSV",()=>{
+ const rows=[{id:"a",amount:200,liteTopUp:true,date:"2026-01-01"},
+   {id:"b",amount:32.25,liteFundingID:"a",date:"2026-01-02"},
+   {id:"c",amount:51.20,liteSummaryCount:2,date:"2026-01-02"}];
+ const report=run('monthReport('+JSON.stringify(rows)+',"2026-01")');
+ assert.equal(report.bank,200);
+ assert.equal(report.spend,51.20);
+ assert.equal(report.purchases[1].amount,18.95);
+ assert.match(run('transactionsCSV('+JSON.stringify(rows)+')'),/"Lite daily total","51.2","0","0","18.95"/);
+});
+test("merchant suggestions respect exact preferences and leave unknown IDs unassigned",()=>{
+ assert.equal(run('merchantDefaults("Example Cafe").category'),"Food");
+ assert.equal(run('merchantDefaults("mystery@bank").category'),"Other");
+ const key="moneylens.personalization.v1",prior=storage.get(key);
+ try{
+  storage.set(key,JSON.stringify({icons:[],subs:[],merchants:[{key:"example@bank",name:"Local bakery",category:"Food",subcategory:"Bread"}]}));
+  assert.equal(run('merchantDefaults("Payment","EXAMPLE@bank").subcategory'),"Bread");
+  assert.equal(run('merchantDefaults("Another","newexample@bank").merchant'),"Another");
+ }finally{if(prior)storage.set(key,prior);else storage.delete(key);}
+});

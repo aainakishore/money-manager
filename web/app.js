@@ -162,7 +162,7 @@ function fromWire(tx){
    ids.add(syncID(i.id));return {id:syncID(i.id),name:i.name,quantity:i.quantity,price:i.unitPrice*i.quantity,category:browserCategory(i.category),confidence:i.categoryConfidence,subcategory:i.subcategory,productAlias:i.productAlias};
  });
  if(tx.receipt&&(!Array.isArray(tx.receipt.warnings)||tx.receipt.warnings.some(x=>typeof x!=="string")||typeof tx.receipt.adapter!=="string"))throw Error("Invalid receipt evidence");
- return {id:syncID(tx.id),...(tx.creditKind ? {creditKind:tx.creditKind} : {}),...(tx.liteTopUp ? {liteTopUp:true} : {}),...(tx.liteFundingID ? {liteFundingID:syncID(tx.liteFundingID)} : {}),...(typeof tx.upiPending === "boolean" ? {upiPending:tx.upiPending} : {}),date:wireDate(tx.date),merchant:tx.merchant,sourceApp:tx.sourceApp,paymentApp:tx.paymentApp,amount:tx.amount,category:browserCategory(tx.category),subcategory:tx.subcategory,source:tx.source,items,receipt:tx.receipt};
+ return {id:syncID(tx.id),...(tx.creditKind ? {creditKind:tx.creditKind} : {}),...(tx.liteTopUp ? {liteTopUp:true} : {}),...(tx.liteFundingID ? {liteFundingID:syncID(tx.liteFundingID)} : {}),...(typeof tx.upiPending === "boolean" ? {upiPending:tx.upiPending} : {}),date:wireDate(tx.date),merchant:tx.merchant,sourceApp:tx.sourceApp,paymentApp:tx.paymentApp,...(/^UPI Lite summary · [1-9]\d*$/.test(tx.paymentApp)?{liteSummaryCount:Number(tx.paymentApp.split(" ").pop())}:{}),amount:tx.amount,category:browserCategory(tx.category),subcategory:tx.subcategory,source:tx.source,items,receipt:tx.receipt};
 }
 function stableJSON(value){
  if(Array.isArray(value))return "["+value.map(stableJSON).join(",")+"]";
@@ -299,7 +299,8 @@ function validateBackup(data) {
   const text=v=>typeof v==="string";
   const validItem=i=>text(i?.name)&&validMoney(i.price)&&(!i.quantity||Number.isFinite(i.quantity));
   if(new Set(rows.map(t=>syncID(t?.id))).size!==rows.length || rows.some(t=>!syncUUID(t?.id)||!text(t.merchant)||
-     !text(t.date)||!validMoney(t.amount)||!Array.isArray(t.items??[])||t.items?.some(i=>!validItem(i))||
+     (t.liteSummaryCount!=null&&(!Number.isSafeInteger(t.liteSummaryCount)||t.liteSummaryCount<1||t.liteTopUp||t.liteFundingID||t.creditKind))||
+     (t.bankFingerprint!=null&&!/^[a-f0-9]{64}$/.test(t.bankFingerprint))||!text(t.date)||!validMoney(t.amount)||!Array.isArray(t.items??[])||t.items?.some(i=>!validItem(i))||
      (t.receipt&&!Array.isArray(t.receipt.warnings??[]))||(t.upiRequest&&(!t.upiPending||!text(t.upiRequest)||!parsePaymentQR(t.upiRequest))))) invalid();
   validateLiteBalances(rows);
   const plan=read("household.v1");
@@ -318,6 +319,7 @@ function validateBackup(data) {
   if(read("web-bills.v1")?.some(b=>!text(b?.id)||!text(b.name)||!text(b.due)||!validMoney(b.amount))) invalid();
   if(read("web-holdings.v1")?.some(h=>!text(h?.id)||!text(h.name)||![h.units,h.cost,h.price].every(Number.isFinite))) invalid();
   const personal=read("personalization.v1");
+  if(personal?.merchants && (!Array.isArray(personal.merchants)||personal.merchants.some(r=>!text(r?.name)||!text(r.key)||!text(r.category)||r.subcategory!=null&&!text(r.subcategory)))) invalid();
   if(personal && ![personal.icons,personal.subs].every(list=>Array.isArray(list)&&list.every(pair=>Array.isArray(pair)&&pair.every(text)))) invalid();
   read("school.v1");
   return rows.length;
@@ -360,6 +362,7 @@ function restoreBackup(data,original) {
   }
 }
 function transactionsCSV(rows) {
+  const spending=new Map(spendingFor(rows).map(t=>[t.id,t.amount]));
   const cell=value=>{
     let s=String(value??"");
     if(typeof value==="string" && /^\s*[=+@-]/.test(s)) s="'"+s;
@@ -367,9 +370,9 @@ function transactionsCSV(rows) {
   };
   const header=["Date","Merchant","Type","Amount INR","Bank debit INR","Credit INR","Spending INR","Category","Subcategory","Items","ID","Lite funding ID"];
   return "\uFEFF"+[header,...rows.map(t=>{
-    const kind=t.creditKind||(t.upiPending?"Pending":t.liteTopUp?"Lite top-up":t.liteFundingID?"Lite purchase":"Expense");
-    return [t.date,t.merchant,kind,t.amount,!t.upiPending&&!t.creditKind&&!t.liteFundingID?t.amount:0,t.creditKind?t.amount:0,
-      !t.upiPending&&!t.creditKind&&!t.liteTopUp?t.amount:0,t.category,t.subcategory,
+    const kind=t.creditKind||(t.upiPending?"Pending":t.liteTopUp?"Lite top-up":t.liteSummaryCount?"Lite daily total":t.liteFundingID?"Lite purchase":"Expense");
+    return [t.date,t.merchant,kind,t.amount,!t.upiPending&&!t.creditKind&&!t.liteFundingID&&!t.liteSummaryCount?t.amount:0,t.creditKind?t.amount:0,
+      spending.get(t.id)||0,t.category,t.subcategory,
       (t.items||[]).map(i=>i.name+" × "+(i.quantity??1)+" ("+i.price+")").join(" | "),t.id,t.liteFundingID];
   })].map(row=>row.map(cell).join(",")).join("\r\n");
 }
@@ -592,11 +595,104 @@ const CATEGORY_RULES = [
   ["Shopping",      ["amazon","flipkart","nykaa","bag","wallet","belt","watch","jewellery","mobile","book","stationery","pen","notebook","tape","lighter","measuring","decor","furniture","appliance","kitchenware","bedsheet","pillow","mattress"]],
 ];
 
+// Exact on-device preferences win over merchant hints. Never learn an entire
+// payment processor as a single shop when an individual address is available.
+function merchantHint(value) {
+  const name=merchantKey(value).replace(/[^a-z0-9]+/g," ");
+  const hints=[
+    [/\b(bata|skechers|crocs|metro shoes|adidas|puma|nike)\b/,"Clothing","Shoes & sneakers"],
+    [/\b(superdry|azorte|zudio|westside|shoppers stop|pantaloons|uniqlo|myntra|zara|levis|hm|max fashion|ajio|fabindia|reliance trends)\b/,"Clothing"],
+    [/\b(zepto|dmart|instamart|bigbasket|blinkit|reliance fresh|nature s basket|grocer\w*|kirana)\b/,"Groceries"],
+    [/\b(cinnabon|bakery|bakers|desserts|theobroma|monginis|naturals ice cream)\b/,"Food","Bakery & desserts"],
+    [/\b(starbucks|barista|cafe|coffee)\b/,"Food","Cafe & coffee"],
+    [/\b(restaurant|eatery|canteen|mcdonalds|biryani|kfc|pizza|kitchen|subway|chai|food court|diner)\b/,"Food"],
+    [/\b(irctc|indian railways)\b/,"Travel","IRCTC train tickets"],
+    [/\b(indigo|air india|airasia|spicejet|akasa air|vistara|makemytrip|goibibo)\b/,"Travel"],
+    [/\b(pmpml|bmtc|best bus|city bus|pune mahanagar parivahan|dtc bus|tsrtc)\b/,"Transport","Local bus"],
+    [/\b(ola cabs|uber|rapido|metro rail|rickshaw)\b/,"Transport"],
+    [/\b(chemist|pharmacy|medicose?|medicals|pharma|apollo pharmacy|netmeds|pharmeasy)\b/,"Medical","Medicines & pharmacy"],
+    [/\b(openai|anthropic|chatgpt|perplexity)\b/,"Subscriptions","AI subscriptions"],
+    [/\b(apple media|apple services|spotify|netflix|disney|hotstar|youtube premium)\b/,"Subscriptions"],
+    [/\b(zerodha|groww|upstox|angel one|broking|securities|mutual fund)\b/,"Finance"],
+    [/\b(urbanclap|urban company|housejoy|home cleaning)\b/,"Services"],
+    [/\b(nutrition\w*|protein|supplements)\b/,"Supplements"],
+    [/\b(amazon|flipkart|meesho|relianceretail\w*|reliance retail)\b/,"Shopping"]
+  ];
+  const match=hints.find(([re])=>re.test(name));
+  return match && {category:match[1],subcategory:match[2]||null};
+}
+function merchantRule(key){
+  const rules=personalView().merchants;
+  return Array.isArray(rules) ? rules.find(rule=>rule?.key===merchantKey(key)) : null;
+}
+function merchantDefaults(name,key=name) {
+  const rule=merchantRule(key);
+  if(rule)return {merchant:rule.name||name,category:rule.category,subcategory:rule.subcategory||null,merchantRef:key,categoryConfirmed:true};
+  const hint=inferCategoryWithConfidence(name);
+  return {merchant:name,category:hint.category,subcategory:hint.subcategory||null,merchantRef:key};
+}
+function canRelabel(tx) {
+  return !tx.creditKind&&!tx.liteTopUp&&!tx.liteSummaryCount&&!tx.upiPending;
+}
+function needsCategory(tx) {
+  return canRelabel(tx)&&!tx.categoryConfirmed&&!tx.subcategory&&
+    (tx.category==="Other" || (tx.category==="Shopping"&&(tx.source==="upiDeepLink"||tx.source==="upi"||!!merchantHint(tx.merchant)||String(tx.merchant).includes("@"))));
+}
+function showMerchantEditor(tx) {
+  const key=merchantKey(tx.merchantRef||tx.merchant);
+  const same=t=>canRelabel(t)&&merchantKey(t.merchantRef||t.merchant)===key;
+  const count=state.transactions.filter(same).length;
+  const dialog=document.createElement("dialog");
+  dialog.className="expense-editor merchant-sheet";
+  const hint=needsCategory(tx)?merchantHint(tx.merchant):null;
+  const name=merchantRule(key)?.name||tx.merchant;
+  dialog.innerHTML='<form class="expense-editor"><div class="flex-title"><h2>Edit merchant</h2><button type="button" class="secondary" data-cancel>Close</button></div>'+
+    '<p class="page-subtitle">'+esc(tx.merchant)+' · '+fmt(tx.amount)+'</p>'+
+    '<label>Display name<input required data-alias maxlength="160" value="'+esc(name)+'"></label>'+
+    categoryFields(hint?.category||tx.category,hint?.subcategory||tx.subcategory)+
+    '<label class="check-line"><input type="checkbox" data-remember '+(merchantRule(key)?"checked":"")+'>Remember for future payments to this merchant</label>'+
+    (count>1?'<label class="check-line"><input type="checkbox" data-related>Apply to all '+count+' matching purchases</label>':'')+
+    '<button class="primary">Save changes</button><p role="status"></p></form>';
+  document.body.append(dialog);
+  const form=dialog.querySelector("form");
+  bindCategorySearch(form);
+  dialog.querySelector("[data-cancel]").onclick=()=>dialog.close();
+  dialog.onclose=()=>dialog.remove();
+  dialog.showModal();
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const name=form.querySelector("[data-alias]").value.trim();
+    if(!name)return;
+    const category=form.querySelector("[data-category]").value,subcategory=form.querySelector("[data-subcategory]").value||null;
+    const related=form.querySelector("[data-related]")?.checked;
+    const remember=form.querySelector("[data-remember]").checked;
+    const message=form.querySelector('[role="status"]');
+    try {
+      const next=state.transactions.map(t=>t.id===tx.id||related&&same(t)?
+        {...t,merchantRef:t.merchantRef||t.merchant,merchant:name,category,subcategory,categoryConfirmed:true}:t);
+      persistBrowserTransactions(next);
+    } catch(error){message.textContent=error.message;return;}
+    try {
+      const p=readPersonalization();
+      p.merchants=(p.merchants||[]).filter(rule=>rule.key!==key);
+      if(remember)p.merchants.push({key,name,category,subcategory});
+      localStorage.setItem("moneylens.personalization.v1",JSON.stringify(p));
+    }catch{alert("Saved this purchase. There wasn’t enough storage to update the merchant preference.");}
+    const review=document.getElementById("reviewOnly")?.getAttribute("aria-pressed")==="true";
+    dialog.close();
+    render();
+    if(review)document.getElementById("reviewOnly")?.click();
+  };
+}
+
 function inferCategoryWithConfidence(text) {
   const v = text.toLowerCase();
   for (const [kw, cat] of learnedRules()) {
     if (kw && v.includes(kw)) return { category: cat, confidence: "high" };
   }
+  const merchant=merchantHint(text);
+  if(merchant)return {...merchant,confidence:"medium"};
+  if(v.includes("@")||/^(?:phonepe|bharatpe|paytm|upi)\s*(?:merchant)?$/i.test(v.trim()))return {category:"Other",confidence:"low"};
   const suggestion=suggestedDetail(text);if(suggestion)return {...suggestion,confidence:"medium"};
   const match = CATEGORY_RULES.find(([, words]) => words.some(w => (" "+v.replace(/[^a-z0-9]+/g," ")+" ").includes(" "+w+" ") || (w.length>3 && v.includes(w))));
   if (match) return { category: match[0], confidence: "medium" };
@@ -605,7 +701,7 @@ function inferCategoryWithConfidence(text) {
   if (/\b(capsule|tablet|syrup|drops|supplement|health|wellness|ayurved|herbal)\b/i.test(v)) return { category: "Supplements", confidence: "medium" };
   if (/\b(masala|pickle|papad|chutney|leaves|seeds?|nuts?|dry\s*fruit|roasted|organic)\b/i.test(v)) return { category: "Groceries", confidence: "medium" };
   if (/\b(wear|cloth|saree|kurta|fabric|dupatta|dhoti)\b/i.test(v)) return { category: "Clothing", confidence: "medium" };
-  return { category: "Shopping", confidence: "low" };
+  return { category: "Other", confidence: "low" };
 }
 
 function inferCategory(text) { return inferCategoryWithConfidence(text).category; }
@@ -675,19 +771,26 @@ function computePriceInsights(transactions){
 // ─── Transaction row ──────────────────────────────────────────────────────────
 // Icon and color are always derived from category — never from stored tx data.
 function transactionRow(tx, showDelete = false) {
-  const meta  = categoryMeta(tx.category);
-  const color = meta.color;
-  const emoji = meta.emoji;
-  return `
-    <div class="tx-row" data-id="${esc(tx.id)}">
-      <div class="tx-icon" style="background:${color}22;color:${color};font-size:17px;line-height:1">${merchantIconMarkup(tx.merchant,emoji)}</div>
-      <div class="tx-meta">
-        <strong>${esc(tx.merchant||"Unconfirmed merchant")}</strong>
-        <span class="tx-category">${esc(tx.creditKind || (tx.upiPending ? "UPI · Awaiting confirmation" : tx.liteTopUp ? "UPI Lite top-up" : tx.liteFundingID ? "Paid from UPI Lite" : tx.subcategory || meta.name))}</span><span class="tx-date">${esc(tx.date||"Date needs confirmation")} · ${tx.liteTopUp ? fmt(liteRemaining(tx)) + " left" : (tx.items || []).length + " items"}</span>
-      </div>
-      <div class="tx-amount">${tx.creditKind ? "+" : tx.liteFundingID || tx.upiPending ? "" : "−"}${fmt(tx.amount)}</div>
-      ${showDelete ? `<button data-delete="${esc(tx.id)}" aria-label="Delete expense" class="tx-delete">✕</button>` : ""}
-    </div>`;
+  const meta=categoryMeta(tx.category);
+  const review=needsCategory(tx);
+  const suggestion=review?merchantHint(tx.merchant):null;
+  const label=review ? suggestion?"Review · "+categoryMeta(suggestion.category).name:"Choose category" : tx.subcategory||meta.name;
+  const status=tx.creditKind || (tx.upiPending?"UPI · Awaiting confirmation":tx.liteTopUp?"UPI Lite top-up":
+    tx.liteSummaryCount?"Lite total · "+tx.liteSummaryCount+" payments":tx.liteFundingID?"Paid from UPI Lite":"");
+  const date=tx.date||"Date needs confirmation";
+  const detail=tx.liteTopUp?fmt(liteRemaining(tx))+" left":tx.items?.length?tx.items.length+" items":tx.bankChannel;
+  const icon=tx.creditKind?"↙":tx.liteSummaryCount?"◷":review?"?":meta.emoji;
+  const color=tx.creditKind?"#74dfbc":review?"#ffbf75":meta.color;
+  const chip=showDelete&&canRelabel(tx)?
+    '<button class="category-pill '+(review?"review":"")+'" data-relabel="'+esc(tx.id)+'">'+esc(label)+'</button>':"";
+  return '<div class="tx-row '+(tx.creditKind?"inflow":"")+'" data-id="'+esc(tx.id)+'">'+
+    '<div class="tx-icon" style="background:'+color+'22;color:'+color+'">'+merchantIconMarkup(tx.merchant,icon)+'</div>'+
+    '<div class="tx-meta"><strong>'+esc(tx.merchant||"Unconfirmed merchant")+'</strong>'+
+      (status||!chip?'<span class="tx-category">'+esc(status||(review?"Uncategorised":label))+'</span>':"")+chip+
+      '<span class="tx-date">'+esc(date+(detail?" · "+detail:""))+'</span></div>'+
+    '<div class="tx-amount">'+(tx.creditKind?"+":tx.liteFundingID||tx.liteSummaryCount||tx.upiPending?"":"−")+fmt(tx.amount)+'</div>'+
+    (showDelete?'<button data-delete="'+esc(tx.id)+'" aria-label="Delete transaction" class="tx-delete">×</button>':"")+
+    '</div>';
 }
 
 // ─── Donut SVG (used in dashboard) ───────────────────────────────────────────
@@ -999,7 +1102,20 @@ function showAddCategoryModal() {
 }
 
 // ─── Dashboard ────────────────────────────────────────────────────────────────
-function spendingRows() { return state.transactions.filter(tx => !tx.creditKind && !tx.liteTopUp && !tx.upiPending); }
+// Bank alerts report daily Lite totals. Itemised Lite payments replace that
+// day's summary paise for paise without creating a second bank debit.
+function spendingFor(rows) {
+  const items=rows.filter(t=>!t.creditKind&&!t.liteTopUp&&!t.upiPending);
+  const allocated=new Map();
+  for(const t of items)if(t.liteFundingID)allocated.set(t.date,(allocated.get(t.date)||0)+Math.round(t.amount*100));
+  return items.flatMap(t=>{
+    if(!t.liteSummaryCount)return [t];
+    const used=allocated.get(t.date)||0,total=Math.round(t.amount*100);
+    allocated.set(t.date,Math.max(0,used-total));
+    return total>used?[{...t,amount:(total-used)/100}]:[];
+  });
+}
+function spendingRows() { return spendingFor(state.transactions); }
 
 function parseRupees(text) {
   const value = String(text).trim();
@@ -1088,13 +1204,18 @@ function showScanPay(retry) {
   const dialog = document.createElement("dialog");
   dialog.className = "expense-editor upi-dialog";
   dialog.innerHTML = `<div class="flex-title"><h2>Scan and Pay</h2><button type="button" class="secondary" data-pay-close>Close</button></div>
-    <label>Payment app<select data-pay-app><option value="gpay">Google Pay</option><option value="upi">Other UPI app</option></select></label>
     <div data-capture>
-      <p class="page-subtitle">Codes with a fixed amount open your chosen app for review. You approve payment there.</p>
+      <button type="button" class="scan-live" data-camera>
+        <svg aria-hidden="true" width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M4 14V5h10m20 0h10v9M4 34v9h10m20 0h10v-9M12 12h8v8h-8zM28 12h8v8h-8zM12 28h8v8h-8zM28 28h4v5h4m-8 3h1"/><path class="scan-beam" d="M3 24h42"/>
+        </svg>
+        <span>Scan with camera<small>Review in Google Pay</small></span><span aria-hidden="true">↗</span>
+      </button>
       <div class="actions">
-        <button type="button" class="secondary" data-camera>Scan with camera</button>
+        <label class="secondary file-button">Take QR photo<input type="file" data-qr-camera accept="image/*" capture="environment"></label>
         <label class="secondary file-button">Choose QR photo<input type="file" data-qr-file accept="image/*"></label>
       </div>
+      <p>iPhone may ask again for live access. Take a photo to scan once instead.</p>
       <video hidden playsinline muted aria-label="UPI QR camera preview"></video>
       <label>Or enter the recipient’s UPI ID<input data-pay-input autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="shop@bank"></label>
     </div>
@@ -1102,6 +1223,7 @@ function showScanPay(retry) {
     <label>Amount ₹<input data-pay-amount inputmode="decimal" required></label>
     <p role="status" data-pay-status aria-live="polite"></p>
     <a class="primary" data-handoff>Open Google Pay</a>
+    <button type="button" class="pay-switch" data-switch-pay hidden>Use another UPI app</button>
     <button type="button" class="secondary" data-copy hidden>Copy UPI ID</button>
     <button type="button" class="secondary" data-finish hidden>Review pending payment</button>`;
   document.body.append(dialog);
@@ -1111,10 +1233,13 @@ function showScanPay(retry) {
   const context = canvas.getContext("2d", {willReadFrequently:true});
   const status = message => { field("pay-status").textContent = message; };
   let stream, timer, scanRequest = 0, payment, pending = previous;
-  const launch = field("handoff"), amountInput = field("pay-amount"), picker = field("pay-app");
-  const appName = () => picker.value === "gpay" ? "Google Pay" : "UPI app";
+  const launch = field("handoff"), amountInput = field("pay-amount");
+  let app = previous && previous.paymentApp!=="Google Pay" ? "upi" : "gpay";
+  const appName = () => app === "gpay" ? "Google Pay" : "UPI app";
   function refreshLink() {
-    const url = paymentHandoff(payment, parseRupees(amountInput.value), picker.value);
+    const url = paymentHandoff(payment, parseRupees(amountInput.value), app);
+    field("switch-pay").hidden = !payment;
+    field("switch-pay").textContent = app==="gpay" ? "Use another UPI app" : "Use Google Pay";
     launch.textContent = (pending ? "Reopen " : "Open ") + appName();
     if (url) launch.href = url;
     else launch.removeAttribute("href");
@@ -1125,8 +1250,8 @@ function showScanPay(retry) {
   function rememberPayment() {
     if (!launch.hasAttribute("href") || !payment) return false;
     if (!pending) {
-      const tx = {id:uid(),merchant:payment.name,date:localDate(),amount:parseRupees(amountInput.value),
-        category:inferCategory(payment.name),items:[],source:"upiDeepLink",paymentApp:appName(),
+      const tx = {id:uid(),...merchantDefaults(payment.name,payment.address),date:localDate(),amount:parseRupees(amountInput.value),
+        items:[],source:"upiDeepLink",paymentApp:appName(),
         upiPending:true,upiRequest:"upi://pay" + new URL(launch.href).search};
       try { persistBrowserTransactions([tx,...state.transactions]); }
       catch (error) { status("Could not save the pending entry. " + error.message); return false; }
@@ -1138,7 +1263,7 @@ function showScanPay(retry) {
     amountInput.readOnly = true;
     field("finish").hidden = false;
     refreshLink();
-    status("Pending · Check your payment app before trying again. If it didn’t open, tap the link or switch apps above. Mark paid only after success.");
+    status("Pending · Check your payment app before trying again. If it didn’t open, tap the link or switch apps. Mark paid only after success.");
     return true;
   }
   launch.onclick = event => { if (!rememberPayment()) event.preventDefault(); };
@@ -1147,9 +1272,10 @@ function showScanPay(retry) {
     try { await navigator.clipboard.writeText(payment.address); status("UPI ID copied. Check the recipient in your payment app."); }
     catch { status("Copy this UPI ID manually · " + payment.address); }
   };
-  picker.onchange = refreshLink;
+  field("switch-pay").onclick = () => { app = app==="gpay" ? "upi" : "gpay"; refreshLink(); };
   amountInput.oninput = refreshLink;
   function stopCamera() {
+    field("camera").disabled=false;
     scanRequest++;
     clearInterval(timer);
     stream?.getTracks().forEach(track => track.stop());
@@ -1196,6 +1322,7 @@ function showScanPay(retry) {
   field("pay-input").addEventListener("input",updatePreview);
   field("camera").onclick = async () => {
     stopCamera();
+    field("camera").disabled=true;
     const request = scanRequest;
     status("Opening camera…");
     try {
@@ -1218,8 +1345,9 @@ function showScanPay(retry) {
       status("Camera unavailable. Check permission, choose a QR photo, or enter the UPI ID.");
     }
   };
-  field("qr-file").onchange = async () => {
-    const file = field("qr-file").files[0];
+  for(const input of [field("qr-file"),field("qr-camera")]) input.onchange = async () => {
+    const file = input.files[0];
+    input.value="";
     if (!file) return;
     stopCamera();
     const photoRequest = scanRequest;
@@ -1245,8 +1373,8 @@ function showScanPay(retry) {
       document.querySelector('[data-pay-confirm="'+pending.id+'"]')?.scrollIntoView({block:"center"});
     }
   };
+  refreshLink();
   if (previous) {
-    picker.value = previous.paymentApp === "Google Pay" ? "gpay" : "upi";
     field("pay-input").value = previous.upiRequest;
     field("capture").hidden = true;
     updatePreview();
@@ -1437,34 +1565,137 @@ function dashboard() {
 // ─── Orders screen ────────────────────────────────────────────────────────────
 function expenseMatches(tx, filters={}){
  const {search="",category="",from="",to=""}=filters;
+ if(filters.review&&!needsCategory(tx))return false;
  if(category&&tx.category!==category&&!(tx.items||[]).some(i=>i.category===category))return false;
  if((from||to)&&! /^\d{4}-\d{2}-\d{2}$/.test(tx.date||""))return false;
  if(from&&tx.date<from||to&&tx.date>to)return false;
- const hay=[tx.creditKind, tx.liteTopUp ? 'UPI Lite top-up' : tx.liteFundingID ? 'Paid from UPI Lite' : '',tx.merchant,tx.category,categoryMeta(tx.category).name,tx.subcategory,tx.receipt?.invoiceNumber,...(tx.items||[]).flatMap(i=>[i.name,i.productAlias,i.category,categoryMeta(i.category).name,i.subcategory])].join(" ").toLowerCase();
+ const hay=[tx.creditKind, tx.liteTopUp ? 'UPI Lite top-up' : tx.liteFundingID ? 'Paid from UPI Lite' : '',tx.merchant,tx.merchantRef,tx.category,categoryMeta(tx.category).name,tx.subcategory,tx.receipt?.invoiceNumber,...(tx.items||[]).flatMap(i=>[i.name,i.productAlias,i.category,categoryMeta(i.category).name,i.subcategory])].join(" ").toLowerCase();
  return search.toLowerCase().trim().split(/\s+/).every(t=>hay.includes(t));
 }
+function showBankImport() {
+  const dialog=document.createElement("dialog");
+  dialog.className="bank-sheet";
+  dialog.innerHTML='<div class="flex-title"><h2>Import bank alerts</h2><button class="secondary" data-close>Close</button></div>'+
+    '<p>Choose ICICI Bank alerts or an encrypted MoneyLens transfer. Only selected transactions are saved in this browser. No upload.</p>'+
+    '<label class="secondary file-button">Choose .rtf or .txt file<input type="file" accept=".txt,.rtf,text/plain,text/rtf,application/rtf"></label>'+
+    '<form hidden class="unlock-transfer"><label>Transfer passphrase<input type="password" autocomplete="off" required></label><button class="secondary">Unlock</button></form>'+
+    '<p role="status"></p><div class="bank-list"></div><button class="primary" data-add hidden></button>';
+  document.body.append(dialog);
+  const input=dialog.querySelector("input"), add=dialog.querySelector("[data-add]");
+  const info=dialog.querySelector("[role=status]"),list=dialog.querySelector(".bank-list");
+  dialog.querySelector("[data-close]").onclick=()=>dialog.close();
+  dialog.onclose=()=>dialog.remove();
+  dialog.showModal();
+  const unlock=dialog.querySelector("form"), password=unlock.querySelector("input");
+  let encrypted;
+  unlock.onsubmit=async event=>{
+    event.preventDefault();
+    if(!encrypted||input.disabled)return;
+    input.disabled=true;
+    info.textContent="Unlocking on device…";
+    try{
+      const bytes=Uint8Array.from(atob(encrypted),c=>c.charCodeAt(0));
+      const {data}=await openBackup(bytes,password.value);
+      const rows=JSON.parse(data.transactions);
+      if(!Array.isArray(rows)||rows.some(t=>!t.bankFingerprint||t.source!=="paymentNotification"||t.liteFundingID||t.liteTopUp||t.upiPending||t.items?.length))throw Error();
+      if(!dialog.open)return;
+      preview({rows,repeated:0});
+      unlock.hidden=true;
+      encrypted=null;
+    }catch{info.textContent="Check your passphrase and transfer file. Nothing was added.";}
+    finally{password.value="";input.disabled=false;}
+  };
+  input.onchange=async()=>{
+    const file=input.files[0];
+    if(!file)return;
+    input.disabled=true;
+    add.hidden=true;
+    list.replaceChildren();
+    unlock.hidden=true;
+    encrypted=null;
+    password.value="";
+    info.textContent="Reading on device…";
+    try {
+      if(file.size>2_000_000)throw Error("Choose a file under 2 MB.");
+      const text=await file.text();
+      if(text.startsWith("MoneyLens-Alerts-1\n")){
+        encrypted=text.slice(text.indexOf("\n")+1).trim();
+        unlock.hidden=false;
+        info.textContent="Enter the passphrase to review this transfer.";
+        return;
+      }
+      preview(await MoneyLensBank.read(text));
+    } catch(error){info.textContent=error.message;}
+    finally{input.disabled=false;input.value="";}
+  };
+  function preview({rows,repeated}){
+      if(!dialog.open)return;
+      if(!rows.length)throw Error("No supported confirmed transactions found. Check that the file contains ICICI Bank alerts.");
+      const original=state.transactions;
+      const review=MoneyLensBank.review(rows,original).filter(m=>!m.known);
+      const lite=rows.filter(t=>t.liteSummaryCount),credits=rows.filter(t=>t.creditKind).length;
+      const possible=review.filter(m=>m.possible).length;
+      info.textContent=[(rows.length-credits-lite.length)+" debits",credits+" credits",
+        lite.length?lite.length+" Lite totals ("+lite.reduce((s,t)=>s+t.liteSummaryCount,0)+" purchases)":null,
+        repeated?repeated+" repeated in file":null,rows.length-review.length?(rows.length-review.length)+" already imported":null].filter(Boolean).join(" · ")+
+        (possible?". "+possible+" possible matches left unchecked. Compare with History before adding.":"")+
+        (review.length&&lite.length?" Lite totals count toward spending only. Linked purchases reduce the daily total.":"");
+      if(!review.length)return;
+      review.sort((a,b)=>Number(!!b.possible)-Number(!!a.possible)||b.row.date.localeCompare(a.row.date));
+      list.innerHTML=review.map(({row,possible})=>{
+        Object.assign(row,row.creditKind||row.liteSummaryCount?{category:"Other"}:merchantDefaults(row.merchant));
+        const line=row.creditKind||(row.liteSummaryCount?"Lite · "+row.liteSummaryCount+" payments":row.category==="Other"?"Uncategorised":row.subcategory||categoryMeta(row.category).name);
+        return '<label><input type="checkbox" '+(possible?"":"checked")+'><span>'+esc(row.merchant)+'<small>'+esc(row.date+" · "+line)+'</small>'+
+          (possible?'<small class="bank-match">In History · '+esc(possible.merchant)+'</small>':"")+
+          '</span><strong class="'+(row.creditKind?"inflow":"")+'">'+(row.creditKind?"+":row.liteSummaryCount?"":"−")+fmt(row.amount)+'</strong></label>';
+      }).join("");
+      const checks=[...list.querySelectorAll("input")];
+      const selection=()=>review.filter((_,i)=>checks[i].checked).map(m=>m.row);
+      list.onchange=()=>{
+        const n=selection().length;
+        add.textContent="Add selected ("+n+")";
+        add.disabled=!n;
+      };
+      list.onchange();
+      add.hidden=false;
+      add.onclick=()=>{
+        const chosen=selection();
+        if(!chosen.length)return;
+        if(original!==state.transactions){info.textContent="History changed. Choose the file again to review matches.";return;}
+        try { persistBrowserTransactions([...chosen,...original]); }
+        catch(error){info.textContent=error.message;return;}
+        dialog.close();
+        state.tab="orders";
+        render();
+        window.scrollTo(0,0);
+        document.querySelector("#orders .page-subtitle").textContent=chosen.length+" added on this device. Tap a category to edit it.";
+      };
+  }
+}
+
 function orders(){
- return '<div class="expenses-heading"><h1 class="screen-title">History</h1><p class="page-subtitle">Your debits and credits</p></div>'+
- '<div class="expense-toolbar"><button class="primary" id="manualOrder">+ Expense</button><button class="secondary" id="manualCredit">+ Credit</button><button class="secondary" data-tab="sources">Export &amp; restore</button><details class="expense-tools"><summary>Tools <span aria-hidden="true">⌄</span></summary><div class="expense-tool-menu"><button class="secondary" id="manualLite">+ UPI Lite top-up</button><button class="secondary" data-scan-pay>Scan and Pay</button><button class="secondary" id="merchantIconsBtn">Merchant icons</button><button class="secondary" id="syncBtn">Encrypted sync</button><button class="secondary" id="addCategoryBtn">Create custom category</button></div></details></div>'+
- '<section class="card order-filters"><label class="order-search-label">Search expenses<input id="orderSearch" type="search" placeholder="Merchant, item or invoice" autocomplete="off"></label>'+
- '<details id="orderFilterDetails" class="filter-details"><summary>Filters &amp; sorting <span id="orderFilterCount" class="filter-count" hidden></span></summary>'+
+ return '<div class="expenses-heading"><div class="flex-title"><h1 class="screen-title">History</h1><button class="pay-switch" data-tab="sources">Export &amp; restore</button></div><p class="page-subtitle">Tap a category to personalise your history.</p></div>'+
+ '<div class="expense-toolbar"><button class="primary" id="manualOrder">+ Expense</button><button class="secondary" id="manualCredit">+ Credit</button><button class="secondary" data-bank>Import bank alerts</button><details class="expense-tools"><summary>Tools <span aria-hidden="true">⌄</span></summary><div class="expense-tool-menu"><button class="secondary" id="manualLite">+ UPI Lite top-up</button><button class="secondary" data-scan-pay>Scan and Pay</button><button class="secondary" id="merchantIconsBtn">Merchant icons</button><button class="secondary" id="syncBtn">Encrypted sync</button><button class="secondary" id="addCategoryBtn">Create custom category</button></div></details></div>'+
+ '<section class="card order-filters"><label class="order-search-label"><input id="orderSearch" type="search" aria-label="Search history" placeholder="Search history" autocomplete="off"></label>'+
+ '<details id="orderFilterDetails" class="filter-details"><summary aria-label="Filters and sorting">Filters <span id="orderFilterCount" class="filter-count" hidden></span></summary>'+
  '<div class="filter-grid"><label class="filter-category">Category<select id="orderCategory"><option value="">All categories</option>'+categoryOptions("")+'</select></label>'+
  '<label class="filter-date">From<input id="orderFrom" type="date"></label><label class="filter-date">To<input id="orderTo" type="date"></label>'+
  '<label class="filter-sort">Sort by<select id="orderSort"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="high">Highest amount</option><option value="low">Lowest amount</option></select></label>'+
  '<button class="secondary filter-clear" id="clearOrderFilters">Clear filters</button></div></details></section>'+
- '<section class="order-summary" id="orderSummary" role="status"><div><span class="summary-label">Matching transactions</span><strong id="orderCount">0 expenses</strong></div><div class="summary-total"><span class="summary-label">Debits</span><strong id="orderTotal">'+fmt(0)+'</strong></div><div class="summary-total"><span class="summary-label">Credits</span><strong id="creditTotal"></strong></div></section>'+
+ '<section class="order-summary" id="orderSummary" role="status"><div><span class="summary-label">History</span><strong id="orderCount">0 expenses</strong></div><div class="summary-total"><span class="summary-label">Debits</span><strong id="orderTotal">'+fmt(0)+'</strong></div><div class="summary-total"><span class="summary-label">Credits</span><strong id="creditTotal"></strong></div></section>'+
+ (state.transactions.some(needsCategory)?'<button class="review-filter" aria-pressed="false" id="reviewOnly">Review categories · '+state.transactions.filter(needsCategory).length+'</button>':"")+
  '<section class="card order-results" id="orderResults">'+
  [...state.transactions].sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(tx=>'<div class="order-entry" data-tx-id="'+esc(tx.id)+'">'+transactionRow(tx,true)+pendingPaymentActions(tx)+'<div id="edit-'+esc(tx.id)+'" hidden></div></div>').join("")+
  '<div id="noOrderResults" class="expense-empty" hidden><span class="empty-symbol" aria-hidden="true">＋</span><h2 id="emptyTitle">No transactions yet</h2><p id="emptyDescription">Record a purchase, salary or refund to get started.</p><button class="secondary" id="emptyAddExpense">Add first expense</button></div></section>';
 }
 function filterOrders(){
  const value=id=>document.getElementById(id)?.value||"";
- const filters={search:value("orderSearch"),category:value("orderCategory"),from:value("orderFrom"),to:value("orderTo")},sort=value("orderSort"),root=document.getElementById("orderResults");
+ const filters={review:document.getElementById("reviewOnly")?.getAttribute("aria-pressed")==="true",search:value("orderSearch"),category:value("orderCategory"),from:value("orderFrom"),to:value("orderTo")},sort=value("orderSort"),root=document.getElementById("orderResults");
  if(!root)return;
  const rows=[...root.querySelectorAll(".order-entry")],byId=new Map(state.transactions.map(t=>[t.id,t]));
  rows.sort((a,b)=>{const x=byId.get(a.dataset.txId),y=byId.get(b.dataset.txId);return sort==="high"?y.amount-x.amount:sort==="low"?x.amount-y.amount:sort==="oldest"?(x.date||"").localeCompare(y.date||""):(y.date||"").localeCompare(x.date||"");});
  let count=0,total=0,credits=0;
- for(const row of rows){const tx=byId.get(row.dataset.txId);row.hidden=!expenseMatches(tx,filters);if(!row.hidden){count++;if(tx.creditKind) credits+=Number(tx.amount); else if(!tx.liteFundingID && !tx.upiPending) total+=Number(tx.amount);}root.appendChild(row);}
+ for(const row of rows){const tx=byId.get(row.dataset.txId);row.hidden=!expenseMatches(tx,filters);if(!row.hidden){count++;if(tx.creditKind) credits+=Number(tx.amount); else if(!tx.liteFundingID && !tx.liteSummaryCount && !tx.upiPending) total+=Number(tx.amount);}root.appendChild(row);}
  document.getElementById("orderCount").textContent=count+(count===1?" transaction":" transactions");
  document.getElementById("orderTotal").textContent=fmt(total);
  document.getElementById("creditTotal").textContent=fmt(credits);
@@ -1515,6 +1746,7 @@ function entryScreen() {
     ${draft ? `<section class="card">${expenseEditor(draft,"import")}</section>` : `<section class="card entry-options">
       <button class="primary" data-new="expense">Add expense</button>
       <button class="secondary" data-new="credit">Add credit</button>
+      <button class="secondary" data-bank>Import bank alerts</button>
       <button class="secondary" data-new="lite">UPI Lite top-up</button>
       <button class="secondary" data-scan-pay>Scan and Pay</button>
     </section>`}
@@ -1578,6 +1810,15 @@ function commitExpense(form){
  if(!original)return;
  const tx=readExpenseForm(form,original);
  tx.merchant=tx.merchant.trim();
+ if(canRelabel(tx)){
+   if(editing&&(tx.category!==original.category||tx.subcategory!==original.subcategory))tx.categoryConfirmed=true;
+   const preference=!editing&&merchantRule(tx.merchant);
+   if(preference && preference.category===tx.category && (preference.subcategory||null)===tx.subcategory){
+     tx.merchantRef=tx.merchant;
+     tx.merchant=preference.name;
+     tx.categoryConfirmed=true;
+   }
+ }
  delete tx.draftAmount;
  const error=validateExpense(tx);
  if(error){alert(error);return;}
@@ -1608,6 +1849,19 @@ function bindExpenseEditors(){
      return;
    }
    bindCategorySearch(form);
+   const merchant=form.querySelector("[data-merchant]"), category=form.querySelector("[data-category]"), sub=form.querySelector("[data-subcategory]");
+   if(form.dataset.expenseMode==="import" && category.value==="Other" && !sub.value) {
+     let custom=false;
+     form.addEventListener("change",event=>{if(event.target===category||event.target===sub)custom=true;});
+     form.querySelector("[data-create-sub]").addEventListener("click",()=>{custom=true;});
+     merchant.addEventListener("change",()=>{
+       if(custom)return;
+       const guess=merchantDefaults(merchant.value.trim());
+       category.value=guess.category;
+       sub.innerHTML=subcategoryOptions(category.value,guess.subcategory);
+       saveDraft();
+     });
+   }
    const reconcile=()=>{const tx=readExpenseForm(form,{}),sum=tx.items.reduce((n,i)=>n+Math.round(i.price*100),0),delta=Math.round(tx.amount*100)-sum;form.querySelector("[data-reconcile]").textContent=tx.items.length?"Items "+fmt(sum/100)+" · Difference "+fmt(delta/100):"No item details: expense counts toward spending, not product history.";};
    form.addEventListener("input",reconcile);
    form.addEventListener("input",saveDraft);
@@ -1620,12 +1874,12 @@ function bindExpenseEditors(){
 // ─── Insights screen ──────────────────────────────────────────────────────────
 function monthReport(rows,month) {
   const confirmed=rows.filter(t=>!t.upiPending&&t.date?.startsWith(month+"-"));
-  const purchases=confirmed.filter(t=>!t.creditKind&&!t.liteTopUp);
+  const purchases=spendingFor(confirmed);
   const credits=confirmed.filter(t=>t.creditKind);
   const sum=list=>list.reduce((s,t)=>s+Math.round(t.amount*100),0)/100;
   const spend=sum(purchases),received=sum(credits),refunds=sum(credits.filter(t=>t.creditKind==="Refund"));
   return {month,purchases,credits,spend,received,refunds,net:Math.round((received-spend)*100)/100,
-    bank:sum(confirmed.filter(t=>!t.creditKind&&!t.liteFundingID))};
+    bank:sum(confirmed.filter(t=>!t.creditKind&&!t.liteFundingID&&!t.liteSummaryCount))};
 }
 function insights() {
   const priceAlerts = computePriceInsights(spendingRows());
@@ -1652,7 +1906,7 @@ function insights() {
   const cutoff=selected===localDate().slice(0,7)?new Date().getDate():31;
   const throughDay=rows=>rows.filter(t=>Number(t.date.slice(-2))<=cutoff);
   const last=monthReport(throughDay(state.transactions),previous);
-  const diff=Math.round((monthReport(throughDay(purchases),selected).spend-last.spend)*100)/100;
+  const diff=Math.round((monthReport(throughDay(state.transactions),selected).spend-last.spend)*100)/100;
   const categories=totalsByCategory(purchases);
   const merchants=totalsByMerchant(purchases);
   const subcategories=totalsBySubcategory(purchases);
@@ -1752,6 +2006,12 @@ function render() {
 }
 
 function bindEvents() {
+  document.querySelectorAll("[data-bank]").forEach(button=>button.onclick=showBankImport);
+  document.querySelectorAll("[data-relabel]").forEach(button=>button.onclick=e=>{
+    e.stopPropagation();
+    const tx=state.transactions.find(t=>t.id===button.dataset.relabel);
+    if(tx)showMerchantEditor(tx);
+  });
   document.querySelectorAll("[data-scan-pay]").forEach(button => button.onclick = showScanPay);
   document.querySelectorAll("[data-pay-retry]").forEach(btn => btn.onclick=()=>showScanPay(state.transactions.find(tx=>tx.id===btn.dataset.payRetry)));
   for (const [selector,discard] of [["[data-pay-confirm]",false],["[data-pay-discard]",true]]) {
@@ -1825,11 +2085,12 @@ function bindEvents() {
   document.getElementById("manualLite")?.addEventListener("click",()=>startManualExpense("lite"));
   document.getElementById("manualOrder")?.addEventListener("click",startManualExpense);
   document.getElementById("emptyAddExpense")?.addEventListener("click",startManualExpense);
+  document.getElementById("reviewOnly")?.addEventListener("click",e=>{const btn=e.currentTarget;btn.setAttribute("aria-pressed",String(btn.getAttribute("aria-pressed")!=="true"));filterOrders();});
   for(const id of ["orderSearch","orderCategory","orderFrom","orderTo","orderSort"]){
     const control=document.getElementById(id);control?.addEventListener("input",filterOrders);
     if(id!=="orderSearch")control?.addEventListener("change",filterOrders);
   }
-  document.getElementById("clearOrderFilters")?.addEventListener("click",()=>{for(const id of ["orderSearch","orderCategory","orderFrom","orderTo"])document.getElementById(id).value="";document.getElementById("orderSort").value="newest";filterOrders();});
+  document.getElementById("clearOrderFilters")?.addEventListener("click",()=>{for(const id of ["orderSearch","orderCategory","orderFrom","orderTo"])document.getElementById(id).value="";document.getElementById("orderSort").value="newest";document.getElementById("reviewOnly")?.setAttribute("aria-pressed","false");filterOrders();});
   document.getElementById("merchantIconsBtn")?.addEventListener("click",showMerchantIcons);
   document.getElementById("syncBtn")?.addEventListener("click",showSyncDialog);
   filterOrders();
@@ -1852,7 +2113,7 @@ function bindEvents() {
     row.addEventListener("click", () => {
       const id    = row.dataset.id;
       const panel = document.getElementById(`edit-${id}`);
-      if(panel && !state.transactions.find(t=>t.id===id)?.upiPending){if(panel.hidden&&!panel.firstElementChild){const tx=state.transactions.find(t=>t.id===id);if(tx){panel.innerHTML=expenseEditor(tx,"edit");bindExpenseEditors();}}panel.hidden=!panel.hidden;}
+      if(panel && !state.transactions.some(t=>t.id===id&&(t.upiPending||t.liteSummaryCount))){if(panel.hidden&&!panel.firstElementChild){const tx=state.transactions.find(t=>t.id===id);if(tx){panel.innerHTML=expenseEditor(tx,"edit");bindExpenseEditors();}}panel.hidden=!panel.hidden;}
     });
   });
 
