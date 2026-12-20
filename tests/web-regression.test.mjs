@@ -5,7 +5,7 @@ import {readFileSync} from "node:fs";
 import {randomUUID, webcrypto} from "node:crypto";
 import {TextEncoder, TextDecoder} from "node:util";
 const storage=new Map();
-const ctx=vm.createContext({crypto:{randomUUID,subtle:webcrypto.subtle,getRandomValues:webcrypto.getRandomValues.bind(webcrypto)},URL,URLSearchParams,TextEncoder,TextDecoder,localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},alert:()=>{},console});
+const ctx=vm.createContext({Blob,crypto:{randomUUID,subtle:webcrypto.subtle,getRandomValues:webcrypto.getRandomValues.bind(webcrypto)},URL,URLSearchParams,TextEncoder,TextDecoder,localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},alert:()=>{},console});
 const source=readFileSync(new URL("../web/app.js",import.meta.url),"utf8").replace(/\brender\(\);\s*$/,"");
 vm.runInContext(source,ctx);
 const run=s=>vm.runInContext(s,ctx);
@@ -27,13 +27,14 @@ test("Lite payments require a valid top-up and cannot overspend it",()=>{
  assert.throws(()=>run('{'+setup+'validateLiteBalances([ride]);}'),/without a valid top-up/);
  assert.throws(()=>run('{'+setup+'ride.amount=2001;validateLiteBalances([top,ride]);}'),/enough balance/);
 });
-test("retailer, date, line total, no double multiplication",()=>{
- const tx=run('parseReceipt("DMart\\n28 Nov 2026\\nPersimmon 500 g x2 Rs 100\\nGrand Total Rs 100")');
- assert.equal(tx.merchant,"DMart");assert.equal(tx.date,"2026-11-28");assert.equal(tx.amount,100);assert.equal(tx.items[0].price,100);assert.equal(tx.items[0].quantity,2);assert.equal(tx.items[0].category,"Groceries");
+test("manual entry replaces receipt parsing and keeps direct item entry",()=>{
+ assert.doesNotMatch(source,/parseReceipt|extractPDFText|Tesseract|pdfjsLib|id="parseText"/);
+ assert.match(run("entryScreen()"),/data-new="credit"/);
+ assert.match(run('expenseEditor({id:"new",items:[]},"import")'),/data-add-item/);
 });
-test("grand total beats subtotal and unknown date stays unconfirmed",()=>{
- const tx=run('parseReceipt("Local shop\\nSubtotal Rs 100\\nGrand Total Rs 120")');
- assert.equal(tx.amount,120);assert.equal(tx.merchant,"");assert.equal(tx.date,"");
+test("static zero-amount QR uses the entered amount and signed links stay intact",()=>{
+ assert.equal(new URL(run('paymentHandoff(parsePaymentQR("upi://pay?pa=shop@bank&am=0.00"), 55,"gpay")')).searchParams.get("am"),"55.00");
+ assert.equal(run('paymentHandoff(parsePaymentQR("upi://pay?pa=shop@bank&sign=abc%2B12"),55,"upi")'),"upi://pay?pa=shop@bank&sign=abc%2B12");
 });
 test("chronological cross-retailer comparisons including decreases",()=>{
  const rows=run('computePriceInsights([{id:"a",merchant:"Zepto",date:"2026-11-29",items:[{name:"Persimmon 500 g",price:150,quantity:1}]},{id:"b",merchant:"DMart",date:"2026-11-28",items:[{name:"Persimmon 250 g",price:100,quantity:1}]}])');
@@ -51,21 +52,6 @@ test("empty storage stays empty and category totals reconcile",()=>{
 test("raw HTML escaping and date validation",()=>{
  assert.equal(run('esc("<img onerror=alert(1)>")'),"&lt;img onerror=alert(1)&gt;");
  assert.ok(run('validateExpense({merchant:"X",amount:2,date:"2026-02-31",items:[]})'));
-});
-
-const fixtures=JSON.parse(readFileSync(new URL("./fixtures/retailer-receipts.json",import.meta.url),"utf8"));
-for(const f of fixtures)test("synthetic retailer fixture "+f.merchant,()=>{
- const tx=run("parseReceipt("+JSON.stringify(f.text)+")");
- assert.equal(tx.merchant,f.merchant);assert.equal(tx.date,"2026-11-28");assert.equal(tx.amount,f.amount);
- assert.equal(tx.items.length,1);assert.equal(tx.items[0].name,f.name);assert.equal(tx.items[0].quantity,f.quantity);assert.equal(tx.items[0].price,f.line);
- assert.equal(tx.receipt.invoiceNumber,f.id);
- if(f.fee!==undefined)assert.equal(tx.receipt.fees,f.fee);
- if(f.discount!==undefined)assert.equal(tx.receipt.discount,f.discount);
- if(f.tax!==undefined)assert.equal(tx.receipt.tax,f.tax);
-});
-test("unlabeled and ambiguous rows remain uncertain",()=>{
- const tx=run('parseReceipt("Merchant: Shop\\nTax Invoice\\nProduct 100 200 300\\nGrand Total 300")');
- assert.equal(tx.items.length,0);assert.ok(tx.receipt.warnings.includes("No reliable item rows found"));
 });
 
 test("India taxonomy coverage and suggestions",()=>{
@@ -141,4 +127,46 @@ test("expense screen has collapsible filters, separate totals and accessible too
  assert.match(markup,/<details id="orderFilterDetails"/);
  for(const id of ["orderFrom","orderTo","orderSearch","orderCount","orderTotal","merchantIconsBtn","syncBtn","addCategoryBtn","emptyAddExpense"])assert.equal((markup.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
  assert.match(markup,/type="search"/);
+});
+
+test("Insights separates funded purchases, credits, pending attempts and bank debits",()=>{
+ const result=run(`monthReport([
+   {date:"2026-12-01",amount:2000,liteTopUp:true},
+   {date:"2026-12-06",amount:300,liteFundingID:"topup"},
+   {date:"2026-12-07",amount:25,creditKind:"Refund"},
+   {date:"2026-12-08",amount:500,creditKind:"Salary"},
+   {date:"2026-12-08",amount:409,upiPending:true},
+   {date:"2026-11-08",amount:10}
+ ],"2026-12")`);
+ assert.equal(result.bank,2000);
+ assert.equal(result.spend,300);
+ assert.equal(result.refunds,25);
+ assert.equal(result.received,525);
+ assert.equal(result.net,225);
+});
+test("CSV escapes formula-like names and distinguishes debits from Lite spending",()=>{
+ const csv=run(`transactionsCSV([{merchant:'=2+2',date:'2026-12-03',amount:20,liteFundingID:'top',items:[]}])`);
+ assert.ok(csv.includes(`"'=2+2","Lite purchase","20","0","0","20"`));
+});
+test("full backup protects custom data and rejects damage or an incorrect password", async()=>{
+ const before=run("backupSnapshot()");
+ const raw=await run('sealBackup(backupSnapshot(),"a long test password")');
+ ctx.testBytes=new Uint8Array(await raw.arrayBuffer());
+ const result=await run('openBackup(testBytes,"a long test password")');
+ assert.deepEqual(result.data,before);
+ await assert.rejects(run('openBackup(testBytes,"a different password")'),/Incorrect/);
+ ctx.testBytes[ctx.testBytes.length-1]^=1;
+ await assert.rejects(run('openBackup(testBytes,"a long test password")'),/damaged/);
+ assert.deepEqual(run("backupSnapshot()"),before);
+});
+test("restore rejects stale or malformed snapshots and rolls back after a failed write",()=>{
+ const before=run("backupSnapshot()");
+ assert.throws(()=>run('restoreBackup({...backupSnapshot(),transactions:"{}"},backupSnapshot())'),/invalid/);
+ assert.throws(()=>run("restoreBackup(backupSnapshot(),{})"),/changed/);
+ const write=ctx.localStorage.setItem;
+ ctx.localStorage.setItem=(k,v)=>{if(k==="moneylens.web-bills.v1")throw Error("quota");write(k,v);};
+ try {
+   assert.throws(()=>run(`restoreBackup({...backupSnapshot(),"web-privacy-cover.v1":"on","web-bills.v1":'[{ "id":"a", "name":"wifi", "due":"2026-12-01", "amount":42 }]'},backupSnapshot())`),/storage/);
+   assert.deepEqual(run("backupSnapshot()"),before);
+ } finally {ctx.localStorage.setItem=write;}
 });

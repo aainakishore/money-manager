@@ -348,31 +348,6 @@ textarea:focus {
   display: none;
 }
 
-.parsed-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 8px;
-}
-
-.parsed-head strong {
-  display: block;
-  font-size: 13px;
-}
-
-.parsed-head span {
-  display: block;
-  color: var(--muted);
-  font-size: 10px;
-  margin-top: 3px;
-}
-
-.parsed-total {
-  color: var(--teal);
-  font-size: 14px;
-  font-weight: 750;
-}
-
 .item-row {
   border-top: 0.5px solid rgba(255, 255, 255, 0.06);
   padding: 5px 0;
@@ -793,8 +768,6 @@ input[type="date"]::-webkit-datetime-edit {min-width:0;padding:0;}
 .tabbar {background:var(--screen);border-top:1px solid var(--border);}
 .tab {color:var(--muted);}
 .tab-label {font-size:11px;}
-.import-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
-.import-actions .file-button,.import-actions .primary {grid-column:1/-1;justify-content:center;}
 .personalization-dialog {background:var(--card);color:var(--text);border-color:var(--border);}
 @media(max-width:699px) {
  .phone {width:100%;min-height:100svh;}
@@ -976,3 +949,108 @@ a:focus-visible { outline: 2px solid var(--teal); outline-offset: 4px; }
 }
 .market-controls [hidden], .market-chart-actions [hidden], .market-stage[hidden] { display: none; }
 [data-market-status]:empty { display: none; }
+
+/* Everyday money tools */
+.flex-title {display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; overflow-wrap:anywhere}
+.flex-title h2, .flex-title h1, #household h2 {margin:0}
+.expense-toolbar {grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+.order-summary {display:grid; grid-template-columns:1.5fr 1fr 1fr; align-items:start; font-variant-numeric:tabular-nums}
+.order-summary .summary-label {min-height:1.6em; display:block}
+#creditTotal, [data-budget], .backup-panel a {color:var(--teal)}
+#orders .order-summary strong {font-size:clamp(15px,3vw,21px)}
+#orders .summary-label {font-size:12px}
+.entry-options, .backup-panel, .backup-panel label, .backup-panel div, .upi-dialog [data-capture] {display:grid; gap:12px; min-width:0}
+.entry-options, .backup-panel {max-width:740px}
+.backup-panel div:empty, .backup-panel p:empty, .upi-dialog p:empty,.upi-dialog strong:empty {display:none}
+.backup-panel p,.backup-panel h2,.upi-dialog p {margin:0}
+.backup-panel input {min-width:0; width:100%; padding:12px; border:1px solid var(--border); border-radius:10px; font-size:16px; background:var(--screen); color:inherit}
+.backup-panel a {display:block; padding-block:12px; overflow-wrap:anywhere}
+.backup-panel p, .upi-dialog p, #household p, #insights p {line-height:1.5;color:var(--muted);font-size:14px}
+dialog.upi-dialog {padding:18px; grid-template-columns:minmax(0,1fr); background:var(--card); border-color:var(--border);color:var(--text);margin:auto}
+.upi-dialog a {text-decoration:none; display:block; font-size:16px; text-align:center; padding:14px; font-weight:680}
+.upi-dialog a[aria-disabled=true] {opacity:.5}
+.upi-dialog .actions {margin:0; display:grid; grid-template-columns:1fr 1fr}
+.upi-dialog label.file-button {align-content:center;justify-content:center;text-align:center;color:var(--text);font-size:14px}
+#householdForm, .partners, .plan-pair, .plan-list, .partner, .contributions, .insight-grid {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start;min-width:0}
+#householdForm {padding:0}
+#householdForm .card,.insight-grid .card {margin:0}
+#householdForm .plan-pair {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end}
+#household summary, #insights summary {cursor:pointer;font-size:14px;padding:12px 0;line-height:1.5}
+#household summary {color:var(--muted);border-top:1px solid var(--border)}
+#household details:not([open]) summary {padding-bottom:0}
+#household p {margin:0}
+#household [data-time] {margin-top:12px}
+.plan-row {display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 44px;gap:8px;align-items:end}
+.plan-row.duty {grid-template-columns:repeat(2,minmax(0,1fr)) 44px}
+.plan-row [data-remove] {min-height:46px;font-size:21px;padding:0;background:transparent;color:var(--muted)}
+.plan-row [data-remove]:hover {color:var(--falling)}
+.partner,.plan-list {align-content:start}
+.dot {width:10px;height:10px;display:inline-block;background:var(--teal);border-radius:50%;margin-right:4px}
+.partner:nth-child(2) .dot,.person-share:last-child .dot {background:#b9adff}
+.contributions,.insight-grid .pulse {background:radial-gradient(ellipse at 100% 0%,#285052,transparent 80%),#172632}
+.plan-total,.net-value {display:block;font-size:clamp(28px,4vw,40px);font-weight:720;letter-spacing:-.04em;margin:4px 0;overflow-wrap:anywhere}
+#household small,#insights small {color:#c2cdd9;font-size:13px;line-height:1.5}
+.share-track {display:flex; height:10px; border-radius:8px;overflow:hidden;margin:16px 0 10px;background:#b9adff}
+.share-track>* {background:var(--teal);border-radius:inherit}
+.person-share {padding:10px 0;border-bottom:1px solid #ffffff21}
+#household .shortfall,.net-value.shortfall {color:#ffbca6}
+#household [data-status] {font-size:12px;text-align:center;overflow-wrap:anywhere}
+#insights .insight-head {margin:0 0 18px}
+.insight-head .month-switch {margin:0;grid-template-columns:44px minmax(0,1fr) 44px}
+.insight-grid {align-items:stretch;margin-bottom:14px}
+.flow-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr)); margin-top:20px;gap:12px;color:#cdd8e2;font-size:14px}
+.flow-pair strong {display:block;font-size:clamp(18px,3vw,24px);margin-top:5px;color:var(--text);overflow-wrap:anywhere}
+.dot.peach,.flow-chart .out {background:#ffb792}
+.flow-chart {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:14px 0;
+ background:repeating-linear-gradient(0deg,transparent 0 37px,#aec4dd20 37px 38px)}
+.flow-chart button {display:grid;gap:8px;background:transparent;min-width:0;padding:8px 2px;color:var(--muted);border:1px solid transparent;border-radius:9px;font-size:12px;justify-items:center}
+.flow-chart button[aria-pressed=true],.flow-chart button:hover {color:var(--text);background:#a9e7c917;border-color:#a9e7c962}
+.flow-chart button span {display:flex;align-items:flex-end;justify-content:center;width:100%;height:125px;gap:3px}
+.flow-chart i {width:min(32%,20px);border-radius:5px 5px 2px 2px;transform-origin:center bottom}
+.flow-chart .in {background:var(--teal)}
+.trend h2,.breakdown-list h2 {margin-bottom:6px}
+#insights .trend p,#insights .breakdown-list p {margin:0 0 8px}
+.breakdown-list details {border-top:1px solid var(--border);overflow-wrap:anywhere}
+.breakdown-list summary strong {float:right}
+.breakdown-list summary:has(.share-track) {list-style:none}
+.breakdown-list summary:has(.share-track)::-webkit-details-marker {display:none}
+.breakdown-list summary .share-track {height:6px;background:var(--border);margin:8px 0 0}
+.breakdown {font-size:14px;color:#c7d2e0;margin:4px 0 12px}
+.blank-spend {grid-column:1/-1}
+.prices summary {font-weight:650}
+@media(max-width:480px){
+  .insight-head .month-switch {width:100%}
+  .plan-row, .plan-row.duty {gap:6px}
+  #household .plan-row input,#household .plan-row select {padding-inline:7px}
+  #household .plan-row label {font-size:12px}
+  #household .plan-row.duty {grid-template-columns:minmax(0,1fr) 44px}
+  .plan-row.duty label:first-child {grid-column:1/-1}
+  .expense-toolbar button {padding-inline:5px}
+  .order-summary {gap:6px}
+}
+@media(min-width:720px){
+  .expense-toolbar {grid-template-columns:repeat(4,minmax(0,1fr));max-width:800px}
+  #import .expense-fields,.order-entry .expense-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .entry-options {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(min-width:960px){
+  .partners,.insight-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(min-width:1100px){
+  #householdForm {grid-template-columns:minmax(0,1.8fr) minmax(300px,1fr)}
+  .partners {grid-column:1/-1}
+  .contributions {grid-column:2;grid-row:2/5;position:sticky;top:16px}
+  .plan-list {grid-column:1}
+}
+@media(prefers-reduced-motion:no-preference){
+  .flow-chart i,.breakdown-list .share-track span {animation:money-rise .34s ease-out both;animation-delay:calc(var(--index,0)*32ms)}
+  .contributions .share-track>div {transition:width .22s ease-out}
+  @keyframes money-rise {from {transform:scaleY(0)} to {transform:scaleY(1)}}
+}
+
+.expense-editor select {
+  appearance:none; -webkit-appearance:none; padding-right:29px;
+  background:linear-gradient(45deg,transparent 50%,var(--muted) 50%) right 14px center/5px 5px no-repeat,
+    linear-gradient(135deg,var(--muted) 50%,transparent 50%) right 9px center/5px 5px no-repeat,var(--screen);
+}
+#household .plan-row select {padding-right:25px}

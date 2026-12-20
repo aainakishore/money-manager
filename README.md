@@ -153,14 +153,16 @@ Open [MoneyLens web](https://aainakishore.github.io/money-manager/) in your brow
 - Mac: on supported Safari/macOS versions, File > Add to Dock (or Share > Add to Dock). This is the web app, not the Catalyst build.
 - Android/other browsers: use the website or the browser's install/add-to-home-screen option if available.
 
-Each browser profile, origin and installed web app can have separate storage. Do not assume your Safari browser data is available in the Dock app or native app. Export a sync file before changing profiles or clearing website data. Browser localStorage is not encrypted; use a trusted personal device. OCR/PDF support may require internet access to load its libraries initially. The native app does not need those web libraries.
+Each browser profile, origin and installed web app can have separate storage. Do not assume your Safari browser data is available in the Dock app or native app. Make a full backup from the installed app before changing profiles or clearing website data. Browser storage is unencrypted, so use a trusted personal device.
+
+On the web, open **Add** to enter expenses, credits and UPI Lite top-ups. Optional item rows support price comparisons. Previously saved receipts and draft entries remain available. Scan and Pay attempts to open a fixed-amount code immediately. For other codes, enter the amount and tap the payment link. If your payment app did not open, reuse the same link or choose another app. Check the result there before marking the pending entry paid in History.
 
 [Apple: iPhone web apps](https://support.apple.com/guide/iphone/iphea86e5236/ios) · [Apple: Safari web apps on Mac](https://support.apple.com/en-in/104996).
 
-## 5. Everyday receipt workflow
+## 5. Native receipt workflow
 
 1. Save an invoice PDF from DMart, Zepto, Blinkit, MilkBasket, Instamart, Amazon, Swiggy, Zomato or another merchant to Files, or take a screenshot.
-2. Native: Import > Choose file (PDF/image) or the Photos/OCR button. Mac: drop one file into Import. Web: use the Import upload control.
+2. Native: Import > Choose file (PDF/image) or the Photos/OCR button. On Mac, drop one file into Import.
 3. For text, paste the order summary and select Parse text.
 4. Review merchant, actual purchase date, amount paid, quantity, pack size and actual line total. Confirm the date; resolve warnings for missing fields or unreconciled amounts. Native file imports have a 25 MB file limit and PDF recognition supports up to 40 pages.
 5. Choose category and subcategory for the overall expense and individual items. Correct discounts/fees/tax interpretation if needed; receipt evidence is extracted data, not necessarily a verified allocation.
@@ -204,6 +206,10 @@ Use a sync file for both directions; an ordinary transaction backup is a differe
 **Scope:** sync includes expenses, line items, categories, subcategory labels, aliases, receipt-level evidence and deletion history. It does not include budgets, portfolios, icons, preferences or all web-only item fields. Web-native transfers require INR, valid confirmed purchase dates, built-in parent IDs and integer pack counts. Reassign web-only custom parents to built-in parents plus custom subcategories before exporting. Fix unsupported values rather than forcing transfer. Browser storage remains unencrypted. See [sync protocol](SYNC_PROTOCOL.md).
 
 ## 8. Backups and privacy
+
+**Web and iPhone Home Screen** — Go to **History → Export & restore** or **More → Backup & restore**. Create an encrypted backup with a passphrase of at least 12 characters and save the .mlbackup file to Files, iCloud Drive or a private folder. Store the passphrase separately. Backups are manual snapshots. They cover transactions and revision history, the entry draft, household plan, categories and icons, bills, portfolio, market watchlist, school progress and privacy preference.
+
+To restore, enter the passphrase, choose the .mlbackup file and preview it. Confirming replaces local MoneyLens data, including settings. Back up the destination first. Use encrypted .enc transaction sync for merging across devices. CSV is an unencrypted spreadsheet export and cannot restore the app.
 
 On native iPhone: More > Sources, sync & backups > Transaction backup. On native Mac: Sync & backups > Transaction backup.
 
@@ -281,7 +287,7 @@ An expense may be saved without individual line items. If saving fails, the Impo
 | MoneyLens/Views | SwiftUI mobile and Mac Catalyst screens |
 | MoneyLens.xcodeproj | Native target and build settings |
 | web/ | PWA implementation |
-| tests/ | Web regressions and synthetic receipt/taxonomy fixtures |
+| tests/ | Web regressions and synthetic payment and taxonomy fixtures |
 | Tests/MoneyLensCoreTests/ | Swift regression tests |
 
 PRs 1–8 are merged: web/native expense integrity, secure backups, retailer parsing, India taxonomy, personalization, encrypted file sync and Mac Catalyst. Next priorities are real-invoice benchmarking, physical device interoperability, complete app backups, optional automatic sync, finance/accounting correctness and signed distribution. See [roadmap](MoneyLens_Future_Roadmap.md) for earlier proposals; use this README for current setup and limitations.

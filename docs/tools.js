@@ -7,7 +7,7 @@
     ["portfolio", "Portfolio", "▣"],
     ["bills", "Bills", "◫"],
     ["learn", "Market School", "✦"],
-    ["sources", "Sources, sync & backups", "↔"],
+    ["sources", "Backup & restore", "↔"],
     ["security", "Security", "◇"]
   ];
   const extraPages = new Set(entries.filter(([id]) => id !== "pay").map(([id]) => id));
@@ -237,15 +237,7 @@
   }
 
   function sources(root, app) {
-    root.innerHTML = `<section class="card"><h2>Encrypted transaction sync</h2>
-      <p>Export a passphrase-protected transaction file or import one from another MoneyLens device. Portfolio and bills are stored separately on this browser.</p>
-      <button class="primary" data-sync>Open encrypted sync</button></section>
-      <section class="card"><h2>Receipt and payment sources</h2>
-      <p>Import a photo, PDF or pasted receipt, or scan a UPI QR to create a pending payment.</p>
-      <div class="actions"><button class="secondary" data-import>Import receipt</button><button class="secondary" data-pay>Scan and Pay</button></div></section>`;
-    root.querySelector("[data-sync]").onclick = app.sync;
-    root.querySelector("[data-import]").onclick = () => app.navigate("import");
-    root.querySelector("[data-pay]").onclick = app.pay;
+    app.backup(root);
   }
 
   function security(root, app) {

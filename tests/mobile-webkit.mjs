@@ -22,6 +22,19 @@ try{
   const context=await browser.newContext({viewport:{width,height:820},isMobile:width<700,hasTouch:width<700,deviceScaleFactor:2,serviceWorkers:"block"});
   const page=await context.newPage();
   await page.route("https://www.tradingview-widget.com/**", route => route.fulfill({body:"Market chart test fixture"}));
+  if(width===393){
+    // Capture external navigation, while exercising the actual decoder and payment logic.
+    await page.route("**/app.js?*",async route=>{
+      const source=await readFile(resolve(root,"app.js"),"utf8");
+      await route.fulfill({contentType:"text/javascript",body:source.replace("window.location.assign(launch.href)","window.testHandoffs.push(launch.href)")});
+    });
+    await page.addInitScript(()=>{
+      window.testHandoffs=[];
+      document.addEventListener("click",e=>{
+        if(e.target.closest("[data-handoff]")){e.preventDefault();window.testHandoffs.push(e.target.href);}
+      },true);
+    });
+  }
   await page.goto("http://127.0.0.1:"+server.address().port);
   await page.getByRole("button",{name:"Market School",exact:true}).click();
   await page.locator("[data-library]").click();
@@ -104,15 +117,111 @@ try{
   assert.equal(await page.locator("[data-pay-amount]").inputValue(),"150");
   assert.equal(await page.locator("[data-payee]").textContent(),"Shop · shop@bank");
   await page.locator("[data-pay-close]").click();
+  if(width===393){
+    // Feed the static QR through a canvas stream. No hardware camera or payment app is used.
+    const svg=await readFile(resolve("tests/fixtures/upi-test-qr.svg"),"utf8");
+    await page.evaluate(async src=>{
+      const image=new Image();
+      image.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(src);
+      await image.decode();
+      const canvas=document.createElement("canvas");
+      canvas.width=image.width;canvas.height=image.height;
+      const stream=canvas.captureStream(12);
+      window.testTrack=stream.getVideoTracks()[0];
+      const timer=setInterval(()=>{
+        if(window.testTrack.readyState==="ended")clearInterval(timer);
+        else canvas.getContext("2d").drawImage(image,0,0);
+      },80);
+      Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value:async()=>stream});
+    },svg);
+    await page.locator("#dashboard [data-scan-pay]").click();
+    await page.locator("[data-camera]").click();
+    await page.locator("[data-finish]").waitFor({timeout:6000});
+    assert.equal(await page.evaluate(()=>window.testTrack.readyState),"ended");
+    assert.equal(await page.evaluate(()=>window.testHandoffs.length),1);
+    await page.locator("[data-finish]").click();
+    page.once("dialog",dialog=>dialog.accept());
+    await page.locator("[data-pay-discard]").click();
+    await page.locator('[data-tab="dashboard"]').click();
+    await page.evaluate(()=>window.testHandoffs=[]);
+  }
+  if(width===393){
+    await page.locator("#dashboard [data-scan-pay]").click();
+    await page.locator("[data-qr-file]").setInputFiles(resolve("tests/fixtures/upi-test-qr.svg"));
+    await page.locator("[data-finish]").waitFor({timeout:5000});
+    const first=await page.evaluate(()=>window.testHandoffs);
+    assert.equal(first.length,1);
+    const intent=new URL(first[0]);
+    assert.equal(intent.protocol,"gpay:");
+    assert.equal(intent.searchParams.get("pa"),"example@bank");
+    assert.equal(intent.searchParams.get("am"),"128.50");
+    assert.ok(await page.locator("[data-capture]").isHidden());
+    await page.locator("[data-handoff]").click();
+    assert.deepEqual(await page.evaluate(()=>window.testHandoffs),[first[0],first[0]]);
+    await page.locator("[data-finish]").click();
+    await page.locator("#orders.active").waitFor();
+    assert.equal(await page.locator("[data-pay-retry]").count(),1);
+    assert.equal(await page.locator("#orderTotal").textContent(),"₹2,123.45");
+    await page.reload();
+    await page.locator('[data-tab="orders"]').click();
+    await page.locator("[data-pay-retry]").click();
+    assert.equal(await page.locator("[data-handoff]").getAttribute("href"),first[0]);
+    await page.locator("[data-pay-app]").selectOption("upi");
+    assert.match(await page.locator("[data-handoff]").getAttribute("href"),/^upi:\/\/pay/);
+    await page.locator("[data-finish]").click();
+    page.once("dialog",dialog=>dialog.accept());
+    await page.locator("[data-pay-discard]").click();
+    await page.locator('[data-tab="dashboard"]').click();
+  }
   await page.getByRole("button",{name:"Household plan"}).click();
   await page.locator('[data-path="people.0.income"]').fill("80000");
   await page.locator('[data-path="people.1.income"]').fill("200000");
   await page.locator('[data-path="costs.0.amount"]').fill("100000");
   assert.match(await page.locator("[data-shares]").textContent(),/28,571.43/);
+  await page.locator('[data-path="custom"]').selectOption("equal");
+  assert.match(await page.locator("[data-shares]").textContent(),/50,000/);
+  await page.locator('[data-path="custom"]').selectOption("custom");
+  await page.locator('[data-path="percent"]').fill("15");
+  assert.match(await page.locator("[data-shares]").textContent(),/15,000/);
+  await page.locator('[data-remove="costs"]').first().click();
+  await page.locator("[data-undo]").click();
+  assert.equal(await page.locator('[data-budget]').textContent(),"₹1,00,000");
+  assert.ok(await page.evaluate(()=>[...document.querySelectorAll(".plan-row")].every(row=>row.scrollWidth<=row.clientWidth+1)),width+"px plan overflow");
   await page.getByRole("button",{name:"Save household plan"}).click();
   await page.reload();
   await page.getByRole("button",{name:"Household plan"}).click();
   assert.equal(await page.locator('[data-path="costs.0.amount"]').inputValue(),"100000");
+  await page.getByRole("navigation").getByRole("button",{name:"More",exact:true}).click();
+  await page.getByRole("button",{name:"Backup & restore"}).click();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),width+"px backup overflow");
+  if(width===393){
+    await page.locator("[data-password]").fill("sample passphrase only");
+    const download=page.waitForEvent("download",{timeout:12000});
+    await page.locator("[data-backup]").click();
+    await page.locator("[data-files] a").waitFor({timeout:5000});
+    if(await page.locator("[data-files] button").count())await page.locator("[data-files] a").click();
+    const file=await download;
+    assert.match(file.suggestedFilename(),/\.mlbackup$/);
+    const bytes=await readFile(await file.path());
+    assert.equal(bytes.includes("Cab ride"),false);
+    const before=await page.evaluate(()=>({...localStorage}));
+    await page.evaluate(()=>{localStorage.removeItem("moneylens.transactions");localStorage.removeItem("moneylens.household.v1");});
+    await page.reload();
+    await page.locator('[data-tab="orders"]').click();
+    await page.locator('#orders [data-tab="sources"]').click();
+    await page.locator("[data-password]").fill("sample passphrase only");
+    await page.locator("[data-file]").setInputFiles({name:file.suggestedFilename(),mimeType:"application/octet-stream",buffer:bytes});
+    await page.locator("[data-preview]").click();
+    await page.locator("[data-restore]").waitFor({timeout:5000});
+    page.once("dialog",dialog=>dialog.accept());
+    await Promise.all([page.waitForEvent("load"),page.locator("[data-restore]").click()]);
+    assert.deepEqual(await page.evaluate(()=>({...localStorage})),before);
+  }
+  await page.locator('[data-tab="insights"]').click();
+  assert.equal(await page.locator(".flow-chart button").count(),6);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),width+"px Insights overflow");
+  await page.locator(".flow-chart button").first().click();
+  assert.equal(await page.locator(".flow-chart button").first().getAttribute("aria-pressed"),"true");
   await page.getByRole("navigation").getByRole("button",{name:"More",exact:true}).click();
   await page.getByRole("button",{name:"Market Pulse"}).click();
   const quotes = new URL(await page.locator(".market-feed").getAttribute("src"));

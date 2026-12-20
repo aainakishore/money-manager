@@ -118,10 +118,7 @@ function colorForMerchant(name) {
   return TEAL;
 }
 
-// ─── PDF.js — client-side text extraction ────────────────────────────────────
-// Loads PDF.js dynamically with local/CDN fallbacks on first use.
-let _pdfJSReady = false;
-
+// Load the bundled QR decoder only when needed.
 function loadScript(src) {
   return new Promise((resolve, reject) => {
     const s = Object.assign(document.createElement("script"), {
@@ -132,133 +129,6 @@ function loadScript(src) {
     document.head.appendChild(s);
   });
 }
-
-async function ensurePDFJS() {
-  if (_pdfJSReady || window.pdfjsLib) { _pdfJSReady = true; return; }
-  const sources = [
-    {
-      script: "./vendor/pdf.min.js",
-      worker: "./vendor/pdf.worker.min.js"
-    },
-    {
-      script: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
-      worker: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"
-    },
-    {
-      script: "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js",
-      worker: "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js"
-    }
-  ];
-
-  let loaded = null;
-  for (const source of sources) {
-    try {
-      await loadScript(source.script);
-      if (window.pdfjsLib) {
-        loaded = source;
-        break;
-      }
-    } catch {
-      // Try the next source.
-    }
-  }
-
-  if (!loaded || !window.pdfjsLib) {
-    throw new Error("PDF.js failed to load from all configured sources");
-  }
-
-  window.pdfjsLib.GlobalWorkerOptions.workerSrc = loaded.worker;
-  _pdfJSReady = true;
-}
-
-let ocrLoading;
-async function extractImageText(file,progress=()=>{}){
- if(!window.Tesseract){if(!ocrLoading)ocrLoading=loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js").catch(e=>{ocrLoading=null;throw e;});await ocrLoading;}
- const worker=await window.Tesseract.createWorker("eng",1,{logger:m=>{if(m.status==="recognizing text")progress("Recognizing text "+Math.round((m.progress||0)*100)+"%");},workerPath:"https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js",corePath:"https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1",langPath:"https://tessdata.projectnaptha.com/4.0.0"});
- try{const result=await worker.recognize(file);return result.data.text;}finally{await worker.terminate();}
-}
-async function extractPDFText(file,progress=()=>{}){
- await ensurePDFJS();
- const pdf=await window.pdfjsLib.getDocument({data:await file.arrayBuffer(),isEvalSupported:false}).promise;
- const pages=[];
- try{
-   for(let p=1;p<=pdf.numPages;p++){
-     progress("Reading PDF page "+p+"/"+pdf.numPages);
-     const page=await pdf.getPage(p),content=await page.getTextContent(),rows=[];
-     for(const item of content.items){
-       if(!item.str)continue;
-       const x=item.transform[4],y=item.transform[5];
-       let row=rows.find(r=>Math.abs(r.y-y)<3);
-       if(!row){row={y,cells:[]};rows.push(row);}
-       row.cells.push({x,text:item.str});
-     }
-     let pageText=rows.sort((a,b)=>b.y-a.y).map(r=>r.cells.sort((a,b)=>a.x-b.x).map(c=>c.text).join("  ")).join("\n");
-     if(pageText.replace(/\s/g,"").length<25){
-       const canvas=document.createElement("canvas"),viewport=page.getViewport({scale:1.7});
-       canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
-       await page.render({canvasContext:canvas.getContext("2d"),viewport}).promise;
-       try{pageText=await extractImageText(canvas,progress);}finally{canvas.width=0;canvas.height=0;}
-     }
-     pages.push(pageText);page.cleanup();
-   }
-   return pages.join("\n");
- }finally{await pdf.destroy();}
-}
-
-// ─── Sample data ──────────────────────────────────────────────────────────────
-const SAMPLE_TEXT = `Blinkit Order
-14 Jun 2026
-Amul Taaza Milk 1L x2 Rs 72
-Eggs 12 pack Rs 115
-Greek Yogurt x2 Rs 95
-Dishwash Gel Rs 169
-Paid with Google Pay
-Order Total Rs 618`;
-
-// Note: color and icon are now derived from category at render time,
-// but kept here for backward compatibility with any saved localStorage data.
-const DEFAULT_TRANSACTIONS = [
-  {
-    id: uid(), merchant: "CRED", amount: 4210, date: "Jun 12", category: "Bills",
-    items: [{ name: "Credit card bill payment", price: 4210, category: "Bills", confidence: "high" }]
-  },
-  {
-    id: uid(), merchant: "Amazon", amount: 2899, date: "Jun 7", category: "Shopping",
-    items: [
-      { name: "Minimalist Vitamin C Serum", price: 699,  category: "Beauty",      confidence: "high" },
-      { name: "Running T-Shirt",            price: 1300, category: "Clothing",    confidence: "high" },
-      { name: "Magnesium Glycinate",        price: 899,  category: "Supplements", confidence: "high" }
-    ]
-  },
-  {
-    id: uid(), merchant: "Blinkit", amount: 836, date: "Jun 10", category: "Groceries",
-    items: [
-      { name: "Amul Taaza Milk 1L", price: 144, category: "Groceries", confidence: "high" },
-      { name: "Eggs 12 pack",       price: 115, category: "Groceries", confidence: "high" },
-      { name: "Greek Yogurt",       price: 190, category: "Groceries", confidence: "high" },
-      { name: "Dishwash Gel",       price: 169, category: "Groceries", confidence: "high" }
-    ]
-  },
-  {
-    id: uid(), merchant: "Swiggy", amount: 612, date: "Jun 4", category: "Food",
-    items: [
-      { name: "Paneer Bowl",                price: 249, category: "Food", confidence: "high" },
-      { name: "Cold Coffee",                price: 159, category: "Food", confidence: "high" },
-      { name: "Delivery and platform fees", price: 84,  category: "Food", confidence: "high" }
-    ]
-  },
-  {
-    id: uid(), merchant: "Blinkit", amount: 948, date: "Jun 2", category: "Groceries",
-    items: [
-      { name: "Amul Taaza Milk 1L",    price: 136, category: "Groceries",   confidence: "high" },
-      { name: "Tata Salt 1kg",         price: 28,  category: "Groceries",   confidence: "high" },
-      { name: "Farmley Almonds 200g",  price: 349, category: "Supplements", confidence: "high" },
-      { name: "Dettol Handwash Refill",price: 135, category: "Beauty",      confidence: "high" },
-      { name: "Brown Bread",           price: 52,  category: "Groceries",   confidence: "high" }
-    ]
-  }
-];
-
 
 var browserSyncRecords;
 var browserStorageBlocked;
@@ -413,6 +283,163 @@ async function openSync(bytes,passphrase){
  if(!Array.isArray(payload?.records)||payload.records.some(r=>!Object.prototype.hasOwnProperty.call(r,"transactionJSON")))throw Error("Unsupported sync record encoding");
  return validateSyncLedger(payload);
 }
+// Full web backups preserve local-only transaction fields, settings and revision history.
+const backupKeys = ["transactions","import-draft.v1","household.v1","custom_cats","learned_categories",
+  "personalization.v1","web-bills.v1","web-holdings.v1","market-watchlist.v1","school.v1","web-privacy-cover.v1"];
+function backupSnapshot() {
+  return Object.fromEntries(backupKeys.map(k=>[k,localStorage.getItem("moneylens."+k)]));
+}
+function validateBackup(data) {
+  const invalid = () => {throw Error("This backup is incomplete or contains invalid data.");};
+  if (!data || !backupKeys.every(k=>Object.hasOwn(data,k) && (data[k]===null||typeof data[k]==="string"))) invalid();
+  const read = key => JSON.parse(data[key]);
+  const ledger=read("transactions"), rows=Array.isArray(ledger)?ledger:ledger?.transactions ?? [];
+  if (data.transactions!==null && !Array.isArray(ledger) && (ledger?.format!=="moneylens-local-1" ||
+      !Array.isArray(ledger.transactions)||!Array.isArray(ledger.records)||ledger.records.some(r=>!syncUUID(r?.id)||!Array.isArray(r.ancestors)))) invalid();
+  const text=v=>typeof v==="string";
+  const validItem=i=>text(i?.name)&&validMoney(i.price)&&(!i.quantity||Number.isFinite(i.quantity));
+  if(new Set(rows.map(t=>syncID(t?.id))).size!==rows.length || rows.some(t=>!syncUUID(t?.id)||!text(t.merchant)||
+     !text(t.date)||!validMoney(t.amount)||!Array.isArray(t.items??[])||t.items?.some(i=>!validItem(i))||
+     (t.receipt&&!Array.isArray(t.receipt.warnings??[]))||(t.upiRequest&&(!t.upiPending||!text(t.upiRequest)||!parsePaymentQR(t.upiRequest))))) invalid();
+  validateLiteBalances(rows);
+  const plan=read("household.v1");
+  if(plan && (!Array.isArray(plan.people)||plan.people.length!==2||
+      plan.people.some(p=>!text(p?.name)||!validMoney(p.income)||!["sleep","work","care","study"].every(k=>validMoney(p[k])))||
+      !Array.isArray(plan.costs)||plan.costs.some(c=>!text(c?.name)||!validMoney(c.amount))||
+      !Array.isArray(plan.duties)||plan.duties.some(d=>!text(d?.name)||!text(d.owner))||!validMoney(plan.percent)||plan.percent>100)) invalid();
+  const draft=read("import-draft.v1");
+  if(draft && (!text(draft.receiptText)||(draft.transaction!==null&&(!syncUUID(draft.transaction?.id)||
+     !Array.isArray(draft.transaction.items)||draft.transaction.items.some(i=>!text(i?.name)))))) invalid();
+  for(const k of ["custom_cats","learned_categories","web-bills.v1","web-holdings.v1","market-watchlist.v1"]) {
+    if(data[k]!==null&&!Array.isArray(read(k))) invalid();
+  }
+  if(read("custom_cats")?.some(c=>!text(c?.name)||!text(c.id)||!text(c.emoji)||!/^#[0-9a-f]{6}$/i.test(c.color))) invalid();
+  if(read("learned_categories")?.some(pair=>!Array.isArray(pair)||!pair.every(text))) invalid();
+  if(read("web-bills.v1")?.some(b=>!text(b?.id)||!text(b.name)||!text(b.due)||!validMoney(b.amount))) invalid();
+  if(read("web-holdings.v1")?.some(h=>!text(h?.id)||!text(h.name)||![h.units,h.cost,h.price].every(Number.isFinite))) invalid();
+  const personal=read("personalization.v1");
+  if(personal && ![personal.icons,personal.subs].every(list=>Array.isArray(list)&&list.every(pair=>Array.isArray(pair)&&pair.every(text)))) invalid();
+  read("school.v1");
+  return rows.length;
+}
+
+const backupMagic = new TextEncoder().encode("MoneyLens-Web-1\n");
+async function sealBackup(data,password) {
+  if(password.trim().length<12) throw Error("Use at least 12 characters and keep the passphrase somewhere safe.");
+  validateBackup(data);
+  const salt=crypto.getRandomValues(new Uint8Array(16)), iv=crypto.getRandomValues(new Uint8Array(12));
+  const key=await syncKey(password,salt);
+  const payload=new TextEncoder().encode(JSON.stringify({created:new Date().toISOString(),data}));
+  const encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:backupMagic},key,payload);
+  return new Blob([backupMagic,salt,iv,encrypted],{type:"application/octet-stream"});
+}
+async function openBackup(bytes,password) {
+  const offset=backupMagic.length;
+  if(bytes.length<offset+44 || !backupMagic.every((v,i)=>bytes[i]===v)) throw Error("Choose a full MoneyLens .mlbackup file.");
+  const key=await syncKey(password,bytes.slice(offset,offset+16));
+  let decrypted;
+  try {decrypted=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.slice(offset+16,offset+28),additionalData:backupMagic},key,bytes.slice(offset+28));}
+  catch {throw Error("Incorrect passphrase or damaged backup. Nothing changed.");}
+  const {created,data}=JSON.parse(new TextDecoder().decode(decrypted));
+  return {data,created,count:validateBackup(data)};
+}
+function restoreBackup(data,original) {
+  validateBackup(data);
+  if(JSON.stringify(backupSnapshot())!==JSON.stringify(original)) throw Error("Local data changed. Preview again.");
+  const set=(key,value)=>value===null?localStorage.removeItem("moneylens."+key):localStorage.setItem("moneylens."+key,value);
+  // Write shrinking entries first so the previous values also fit if a write fails.
+  const delta=k=>(data[k]?.length||0)-(original[k]?.length||0);
+  const written=[];
+  try {
+    for(const k of backupKeys.filter(k=>data[k]!==original[k]).sort((a,b)=>delta(a)-delta(b))){
+      set(k,data[k]);written.push(k);
+    }
+  } catch(error) {
+    for(const k of written.reverse()) set(k,original[k]);
+    throw Error("Could not restore. Check free storage and try again.");
+  }
+}
+function transactionsCSV(rows) {
+  const cell=value=>{
+    let s=String(value??"");
+    if(typeof value==="string" && /^\s*[=+@-]/.test(s)) s="'"+s;
+    return '"'+s.replaceAll('"','""')+'"';
+  };
+  const header=["Date","Merchant","Type","Amount INR","Bank debit INR","Credit INR","Spending INR","Category","Subcategory","Items","ID","Lite funding ID"];
+  return "\uFEFF"+[header,...rows.map(t=>{
+    const kind=t.creditKind||(t.upiPending?"Pending":t.liteTopUp?"Lite top-up":t.liteFundingID?"Lite purchase":"Expense");
+    return [t.date,t.merchant,kind,t.amount,!t.upiPending&&!t.creditKind&&!t.liteFundingID?t.amount:0,t.creditKind?t.amount:0,
+      !t.upiPending&&!t.creditKind&&!t.liteTopUp?t.amount:0,t.category,t.subcategory,
+      (t.items||[]).map(i=>i.name+" × "+(i.quantity??1)+" ("+i.price+")").join(" | "),t.id,t.liteFundingID];
+  })].map(row=>row.map(cell).join(",")).join("\r\n");
+}
+function showBackup(root) {
+  root.innerHTML=`<section class="card backup-panel"><h2>Save everything</h2>
+    <p>${state.transactions.length} transactions on this device. Includes items, UPI Lite, your draft, household plan, categories, bills, portfolio, watchlist, lesson progress and preferences.</p>
+    <label>Backup passphrase<input data-password type="password" autocomplete="off" placeholder="12 or more characters"></label>
+    <p>Keep your passphrase separately. You’ll need it to restore this file.</p>
+    <button class="primary" data-backup>Create encrypted backup</button><div data-files></div>
+    <p data-message role="status"></p></section>
+    <section class="card backup-panel"><h2>Restore a backup</h2>
+    <p>Enter its passphrase above. Preview the file before replacing this device’s data.</p>
+    <label>Full backup file<input type="file" data-file accept=".mlbackup,application/octet-stream"></label>
+    <button class="secondary" data-preview>Preview backup</button>
+    <p role="status" data-review></p><button class="primary" data-restore hidden>Replace local data</button></section>
+    <section class="card backup-panel"><h2>Transaction spreadsheet</h2>
+    <p>Unencrypted CSV for Numbers or Excel. Use the encrypted backup for recovery.</p>
+    <button class="secondary" data-csv>Export CSV</button><div data-sheet></div></section>
+    <section class="card backup-panel"><h2>Encrypted transaction sync</h2>
+    <p>Merge supported transactions with another MoneyLens device using an .enc file.</p>
+    <button class="secondary" data-sync>Open encrypted sync</button></section>`;
+  const q=name=>root.querySelector("[data-"+name+"]");
+  const password=q("password");
+  let preview, original;
+  const clear=()=>{preview=null;q("restore").hidden=true;q("review").textContent="";};
+  password.oninput=clear;q("file").onchange=clear;
+  q("sync").onclick=showSyncDialog;
+  function offer(blob,ext,slot) {
+    const file=new File([blob],"MoneyLens-"+localDate()+"."+ext,{type:blob.type});
+    const link=document.createElement("a");
+    link.href=URL.createObjectURL(file);link.download=file.name;link.textContent="Download "+file.name;
+    const previous=slot.querySelector("a");
+    if(previous) URL.revokeObjectURL(previous.href);
+    slot.replaceChildren(link);
+    if(navigator.canShare?.({files:[file]})){
+      const share=document.createElement("button");
+      share.className="primary"; share.textContent="Share or Save to Files";
+      share.onclick=async()=>{try{await navigator.share({files:[file]});}catch(e){if(e.name!=="AbortError")alert("Use the download link to save this file.");}};
+      slot.prepend(share);
+    } else link.click();
+  }
+  q("backup").onclick=async()=>{
+    q("backup").disabled=true;q("message").textContent="Encrypting…";
+    try {
+      offer(await sealBackup(backupSnapshot(),password.value),"mlbackup",q("files"));
+      q("message").textContent="Backup ready. Save this file in Files or a private folder.";
+    }catch(e){q("message").textContent=e.message;}
+    finally{q("backup").disabled=false;}
+  };
+  q("csv").onclick=()=>offer(new Blob([transactionsCSV(state.transactions)],{type:"text/csv"}),"csv",q("sheet"));
+  q("preview").onclick=async()=>{
+    clear();
+    const file=q("file").files[0],pass=password.value;
+    if(!file||file.size>50*1024*1024){q("review").textContent="Choose a backup under 50 MB.";return;}
+    q("review").textContent="Checking file…";
+    try {
+      const candidate=await openBackup(new Uint8Array(await file.arrayBuffer()),pass);
+      if(file!==q("file").files[0]||pass!==password.value)return;
+      preview=candidate;original=backupSnapshot();
+      q("review").textContent=`${new Date(preview.created).toLocaleString("en-IN")} · ${preview.count} transactions. This replaces ${state.transactions.length} local transactions and all listed settings. Save your current data first.`;
+      q("restore").hidden=false;
+    }catch(e){q("review").textContent=e.message;}
+  };
+  q("restore").onclick=()=>{
+    if(!preview||!confirm("Replace all local MoneyLens data with this backup? This cannot be undone."))return;
+    try{restoreBackup(preview.data,original);location.reload();}
+    catch(e){clear();q("review").textContent=e.message;}
+  };
+}
+
 function showSyncDialog(){
  if(document.getElementById("syncDialog"))return;
  const dialog=document.createElement("dialog");dialog.id="syncDialog";dialog.className="personalization-dialog";
@@ -434,13 +461,13 @@ const state = {
   tab: restoredDraft ? "import" : "dashboard",
   dashboardMonth: localDate().slice(0,7),
   receiptText: restoredDraft?.receiptText ?? "",
-  parsed: restoredDraft?.transaction ?? null,
+  draft: restoredDraft?.transaction ?? null,
   transactions: loadTransactions()
 };
 
 // A save may have succeeded immediately before the page closed.
-if (state.parsed && state.transactions.some(tx => tx.id === state.parsed.id)) {
-  state.parsed = null;
+if (state.draft && state.transactions.some(tx => tx.id === state.draft.id)) {
+  state.draft = null;
   state.receiptText = "";
   state.tab = "orders";
   persistImportDraft();
@@ -458,8 +485,8 @@ function readImportDraft() {
 
 function persistImportDraft() {
   try {
-    if (state.parsed || state.receiptText) {
-      localStorage.setItem(draftStorageKey, JSON.stringify({transaction:state.parsed, receiptText:state.receiptText}));
+    if (state.draft || state.receiptText) {
+      localStorage.setItem(draftStorageKey, JSON.stringify({transaction:state.draft, receiptText:state.receiptText}));
     } else {
       localStorage.removeItem(draftStorageKey);
     }
@@ -491,13 +518,6 @@ function purchaseDate(text){
     if(m){const n=months.indexOf(m[1].slice(0,3).toLowerCase());if(n>=0){const d=valid(m[3],n+1,m[2]);if(d)return d;}}
   }
   return "";
-}
-
-function extractTotal(text){
- const priorities=[/^(?:grand\s+total|net\s+(?:payable|amount)|amount\s+(?:paid|payable|due)|total\s+(?:paid|payable|amount)|order\s+total|bill\s+total)\b/i,/^(?:invoice\s+total|invoice\s+value)\b/i,/^total\b(?!\s+(?:tax|gst|discount|items|quantity))/i];
- const lines=String(text).split(/\n/).map(x=>x.trim());
- for(const re of priorities){for(let i=lines.length-1;i>=0;i--){if(!re.test(lines[i]))continue;const tail=lines[i].replace(re,"");const match=tail.match(/(?:₹|rs\.?|inr)?\s*([0-9][0-9,]*(?:\.\d{1,2})?)\s*$/i)||lines[i+1]?.match(/^(?:₹|rs\.?|inr)?\s*([0-9][0-9,]*(?:\.\d{1,2})?)$/i);if(match)return Number(match[1].replaceAll(",",""));}}
- return null;
 }
 
 function productObservation(item){
@@ -542,7 +562,7 @@ function loadTransactions(){
   return migrated;
  }catch(e){browserStorageBlocked=true;browserSyncRecords=[];alert("Stored transactions could not be read. Existing storage has not been cleared.");return [];}
 }
-function saveTransactions(){persistBrowserTransactions(state.transactions);}
+
 
 // ─── Learned rules (category layer 1) ────────────────────────────────────────
 function learnedRules() {
@@ -551,13 +571,6 @@ function learnedRules() {
   } catch { return new Map(); }
 }
 
-function saveLearnedRule(keyword, category) {
-  const rules = learnedRules();
-  rules.set(keyword.toLowerCase().trim().split(/\s+/).slice(0, 3).join(" "), category);
-  localStorage.setItem("moneylens.learned_categories", JSON.stringify([...rules]));
-}
-
-// ─── Formatting ───────────────────────────────────────────────────────────────
 function fmt(n) { return "₹" + Number(n).toLocaleString("en-IN",{maximumFractionDigits:2}); }
 
 // ─── Category inference ───────────────────────────────────────────────────────
@@ -597,198 +610,6 @@ function inferCategoryWithConfidence(text) {
 
 function inferCategory(text) { return inferCategoryWithConfidence(text).category; }
 
-function dominantCategory(items) {
-  const totals = new Map();
-  for (const item of items) totals.set(item.category, (totals.get(item.category) ?? 0) + item.price);
-  return [...totals.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-}
-
-// ─── Merchant detection ───────────────────────────────────────────────────────
-function detectMerchantName(text){
- const lower=String(text).toLowerCase();
- const known=[["DMart",/\bd[\s-]?mart\b|avenue supermarts/],["Blinkit",/blinkit|blink commerce/],["Instamart",/instamart/],["MilkBasket",/milk\s*basket/],["BigBasket",/big\s*basket/],["JioMart",/jio\s*mart/],["Zepto",/zepto/],["Amazon",/amazon/],["Swiggy",/swiggy/],["Zomato",/zomato|eternal limited/],["Myntra",/myntra/],["Nykaa",/nykaa/],["Flipkart",/flipkart/],["CRED",/\bcred\b/],["Paytm",/paytm/]];
- const k=known.find(([,re])=>re.test(lower));if(k)return k[0];
- const m=String(text).match(/^(?:merchant|seller|sold by|store|business name|payee|to)\s*:\s*(.{2,100})$/im);
- return m?m[1].trim():"";
-}
-
-// ─── Format detection ─────────────────────────────────────────────────────────
-function detectFormat(text) {
-  const lower = text.toLowerCase();
-  if (lower.includes("upi transaction id") || lower.includes("upi lite") ||
-      lower.includes("google transaction id") || lower.includes("phonepay") || lower.includes("phonepe transaction id")) return "upi";
-  if ((lower.includes("tax invoice") || lower.includes("invoice no")) &&
-      (lower.includes("hsn") || lower.includes("invoice value") || lower.includes("sgst"))) return "pdf";
-  return "order";
-}
-
-// ─── Parser entry ─────────────────────────────────────────────────────────────
-function parseReceipt(text) {
- const source=String(text??"").trim();if(!source)return null;
- if(detectFormat(source)==="upi"){
-   const result=parseUPIPayment(source);if(result){result.date=purchaseDate(source);result.merchant=result.merchant==="Unknown"?"":result.merchant;result.rawText=source;result.createdAt=new Date().toISOString();return result;}
- }
- return parseOrderSummary(source);
-}
-
-// ─── UPI parser ───────────────────────────────────────────────────────────────
-function parseUPIPayment(text) {
-  const payeeMatch = text.match(/^To:?\s+([^\n₹\d]+)/im);
-  const payee = payeeMatch ? payeeMatch[1].trim() : "Unknown";
-  const amountMatch = text.match(/₹\s*([0-9,]+(?:\.[0-9]{1,2})?)/);
-  if (!amountMatch) return null;
-  const amount = Number(amountMatch[1].replaceAll(",", ""));
-  const dateMatch = text.match(/(\d{1,2}\s+\w+\s+\d{4})/);
-  const { category, confidence } = inferCategoryWithConfidence(payee);
-  const meta = categoryMeta(category);
-  return {
-    id: uid(), merchant: payee, amount,
-    date: dateMatch?.[1] ?? "Today", category,
-    items: [{ name: `Payment to ${payee}`, price: amount, quantity: 1, category, confidence }]
-  };
-}
-
-// ─── PDF invoice parser ───────────────────────────────────────────────────────
-function parsePDFInvoice(text) {
-  const merchant = detectMerchantName(text);
-  let amount = 0;
-  const invMatch = text.match(/invoice\s+value\s+([\d,]+(?:\.\d{1,2})?)/i);
-  if (invMatch) {
-    const base = Number(invMatch[1].replaceAll(",", ""));
-    const afterInv = text.slice(text.indexOf(invMatch[0]) + invMatch[0].length, text.indexOf(invMatch[0]) + 200);
-    const standMatch = afterInv.match(/^\s*([\d,]+)\s*$/m);
-    amount = standMatch ? Number(standMatch[1].replaceAll(",", "")) : base;
-  }
-  if (!amount) {
-    const totMatch = text.match(/\bTotal\s+([\d,]+(?:\.\d{1,2})?)/i);
-    if (totMatch) amount = Number(totMatch[1].replaceAll(",", ""));
-  }
-  const blockedPdf = ["total","invoice","tax","gst","handling","delivery","discount","amount in words","cgst","sgst"];
-  const items = [];
-  for (const line of text.split("\n")) {
-    const t = line.trim();
-    if (!t || t.length < 5 || blockedPdf.some(b => t.toLowerCase().startsWith(b))) continue;
-    const m = t.match(/^\d+\.\s+(.+?)\s+(?:\d+\s+NOS\s+)?(?:\d{4,}\s+)?[\d.]+(?:\s+[\d.]+){3,}\s+(\d+)$/);
-    if (m) {
-      const name = m[1].trim();
-      const price = Number(m[2]);
-      if (name.length >= 3 && price > 0 && price < (amount || 99999)) {
-        const { category, confidence } = inferCategoryWithConfidence(name);
-        items.push({ name, price, quantity: 1, category, confidence });
-      }
-    }
-  }
-  if (!amount) amount = items.reduce((s, i) => s + i.price, 0);
-  const category = dominantCategory(items) ?? inferCategory(merchant);
-  return { id: uid(), merchant, amount, date: "Today", category, items };
-}
-
-// ─── Order summary parser ─────────────────────────────────────────────────────
-
-const RECEIPT_PROFILES = [
- ["DMart",/^(?:dmart|d[\s-]?mart|avenue supermarts)$/i,/^(?:net payable|net amount|bill total|grand total)\b/i],
- ["Zepto",/^zepto$/i,/^(?:amount paid|total paid|to pay)\b/i],
- ["Blinkit",/^blinkit$/i,/^(?:invoice value|invoice total|amount paid)\b/i],
- ["MilkBasket",/^milkbasket$/i,/^(?:total amount|amount debited|amount paid)\b/i],
- ["Instamart",/^instamart$/i,/^(?:to pay|amount paid|bill total)\b/i],
- ["Amazon",/^amazon$/i,/^(?:order total|grand total|invoice total)\b/i],
- ["Swiggy",/^swiggy$/i,/^(?:bill total|to pay|amount paid)\b/i],
- ["Zomato",/^zomato$/i,/^(?:grand total|amount paid|to pay)\b/i]
-];
-const receiptMoney = /^(?:₹|rs\.?|inr)?\s*(-?[\d,]+(?:\.\d{1,2})?)\s*$/i;
-function receiptNumber(s){
- const m=String(s??"").trim().match(receiptMoney);if(!m)return null;
- const n=Number(m[1].replaceAll(",",""));return Number.isFinite(n)?n:null;
-}
-function receiptLabeledAmount(lines,pattern){
- for(let i=lines.length-1;i>=0;i--){
-  if(!pattern.test(lines[i]))continue;
-  const tail=lines[i].replace(pattern,"").replace(/^\s*[:=–-]\s*/,"").trim();
-  const value=receiptNumber(tail)|| (receiptNumber(tail)===0?0:null);
-  if(value!==null)return value;
-  if(!tail){const next=receiptNumber(lines[i+1]);if(next!==null)return next;}
- }
- return null;
-}
-function receiptMetadata(lines,merchant,items,amount,explicitTotal){
- const profile=RECEIPT_PROFILES.find(p=>p[1].test(merchant));
- const ref=lines.map(l=>l.match(/^(?:invoice|bill|order)\s*(?:number|no\.?|id|#)\s*[:#-]?\s*([a-z0-9][a-z0-9/_-]{1,79})\s*$/i)).find(Boolean)?.[1]??"";
- const sumLabels=(re)=>{const values=lines.filter(l=>re.test(l)).map(l=>receiptNumber(l.replace(re,"").replace(/^\s*[:=–]\s*/,""))).filter(v=>v!==null);return values.length?values.reduce((a,b)=>a+b,0):null;};
- const subtotal=receiptLabeledAmount(lines,/^(?:items? subtotal|item total|sub\s*total)\b/i);
- const fees=sumLabels(/^(?:delivery(?: fee| charges?)?|handling(?: fee| charges?)?|platform(?: fee| charges?)?|packaging(?: fee| charges?)?|shipping(?: fee| charges?)?)\b/i);
- const discount=receiptLabeledAmount(lines,/^(?:total discount|coupon discount|discount|coupon savings)\b/i);
- const tax=receiptLabeledAmount(lines,/^(?:total gst|total tax|gst|tax)\b/i)??sumLabels(/^(?:cgst|sgst|igst)\b/i);
- const itemSum=items.reduce((a,b)=>a+b.price,0),warnings=[];
- if(!merchant)warnings.push("Merchant not identified");
- if(!explicitTotal)warnings.push("Total not explicitly identified; confirm amount paid");
- if(!items.length)warnings.push("No reliable item rows found");
- if(!purchaseDate(lines.join("\n")))warnings.push("Purchase date not identified");
- if(items.length&&Math.abs(itemSum+(fees??0)+(tax??0)-Math.abs(discount??0)-amount)>0.011)warnings.push("Item totals and labeled charges do not reconcile; tax may already be included");
- return {adapter:profile?.[0]??"Generic",invoiceNumber:ref,subtotal,fees,discount:discount===null?null:Math.abs(discount),tax,warnings};
-}
-function receiptItem(name,quantity,price,extra={}){
- name=name.trim().replace(/\s+/g," ");
- if(name.length<2||!/[a-z]/i.test(name)||!(quantity>0)||!(price>0))return null;
- const {category,subcategory,confidence}=inferCategoryWithConfidence(name);
- return {name,quantity,price,category,subcategory,confidence,...extra};
-}
-function receiptTable(lines){
- let header=null,rows=[];
- const cells=l=>l.split(/\s*\|\s*|\t+|\s{2,}/).map(x=>x.trim());
- for(const line of lines){
-  const c=cells(line),h=c.map(x=>x.toLowerCase().replace(/\s+/g," "));
-  if(c.length>=3){
-   const name=h.findIndex(x=>/^(?:item(?: name| description)?|product(?: name)?|description|particulars)$/.test(x));
-   const qty=h.findIndex(x=>/^(?:qty|quantity|nos)$/.test(x));
-   const total=h.findIndex(x=>/^(?:amount|total|line total|net amount|total amount|final amount)$/.test(x));
-   if(name>=0&&qty>=0&&total>=0){header={name,qty,total,mrp:h.indexOf("mrp"),discount:h.indexOf("discount"),tax:h.findIndex(x=>/^(gst|tax)$/.test(x)),count:c.length};continue;}
-  }
-  if(!header)continue;
-  if(/^(?:grand total|total|invoice value|sub\s*total|amount paid|net payable|bill total|order total|to pay)\b/i.test(line)){header=null;continue;}
-  if(c.length!==header.count)continue;
-  const q=receiptNumber(c[header.qty]),price=receiptNumber(c[header.total]);
-  const item=receiptItem(c[header.name],q,price,{mrp:receiptNumber(c[header.mrp]),discount:receiptNumber(c[header.discount]),tax:receiptNumber(c[header.tax])});
-  if(item)rows.push(item);
- }
- return rows;
-}
-function receiptInlineItems(lines){
- const items=[],excluded=/^(?:total|sub\s*total|grand|paid|order|invoice|bill\b|tax|gst|cgst|sgst|igst|delivery|discount|coupon|platform|packaging|handling|shipping|amount|net|payment|sold by|seller|merchant|ship to|date|round off|to pay|mrp|balance|cash|change|customer|address|phone|hsn)\b/i;
- for(let i=0;i<lines.length;i++){
-  let line=lines[i];
-  if(!line||excluded.test(line)||line.includes("|"))continue;
-  const standalone=/^(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d{1,2})?$/i;
-  if(!/(?:₹|rs\.?|inr)\s*\d/i.test(line)){
-    let next=i+1,parts=[line];
-    if(/^\d+(?:\.\d+)?\s*(?:kg|g|gm|ml|l|pcs?|pack)\b/i.test(lines[next]??""))parts.push(lines[next++]);
-    if(standalone.test(lines[next]??"")){parts.push(lines[next]);line=parts.join(" ");i=next;}
-  }
-  const m=line.match(/^(.+?)\s+(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)\s*$/i);if(!m)continue;
-  let name=m[1].trim(),q=1;
-  let match=name.match(/\s+[x×]\s*(\d+(?:\.\d+)?)$/i);
-  if(match){q=Number(match[1]);name=name.slice(0,match.index);}
-  else{match=name.match(/^(\d+(?:\.\d+)?)\s*[x×]\s+(.+)$/i);if(match){q=Number(match[1]);name=match[2];}}
-  if(/\b(?:₹|inr|rs\.?)\s*\d/i.test(name))continue; // ambiguous multi-price row
-  const item=receiptItem(name,q,receiptNumber(m[2]));if(item)items.push(item);
- }
- return items;
-}
-
-function parseOrderSummary(text){
- const merchant=detectMerchantName(text),lines=String(text).split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
- const profile=RECEIPT_PROFILES.find(p=>p[1].test(merchant));
- // Paid/payable beats invoice subtotal and generic total; retailer-specific labels are secondary.
- const explicit=receiptLabeledAmount(lines,/^(?:amount paid|total paid|grand total|net payable|amount payable|to pay|order total|bill total)\b/i)
-   ?? (profile?receiptLabeledAmount(lines,profile[2]):null)
-   ?? receiptLabeledAmount(lines,/^(?:invoice value|invoice total|total amount|total)\b(?!\s+(?:tax|gst|discount|items|quantity|savings))/i);
- const table=receiptTable(lines),items=table.length?table:receiptInlineItems(lines);
- const amount=explicit??items.reduce((n,i)=>n+i.price,0),category=dominantCategory(items)??inferCategory(merchant);
- const subs=[...new Set(items.filter(i=>i.category===category).map(i=>i.subcategory).filter(Boolean))],suggestion=suggestedDetail(merchant);
- const subcategory=subs.length===1?subs[0]:!items.length&&suggestion?.category===category?suggestion.subcategory:null;
- return {id:uid(),merchant,amount,date:purchaseDate(text),category,subcategory,items,source:"receipt",receipt:receiptMetadata(lines,merchant,items,amount,explicit!==null),createdAt:new Date().toISOString()};
-}
-
-// ─── Duplicate detection ──────────────────────────────────────────────────────
 function findDuplicate(candidate) {
   return state.transactions.find(tx =>
       tx.creditKind === candidate.creditKind && tx.merchant === candidate.merchant &&
@@ -823,9 +644,6 @@ function totalsBySubcategory(transactions=spendingRows()){
   if(paid>sum)add(tx.category||"Other",tx.subcategory,paid-sum);
  }
  return [...totals].map(([key,amount])=>{const [category,subcategory]=JSON.parse(key);return {category,subcategory,amount:amount/100};}).sort((a,b)=>b.amount-a.amount);
-}
-function subcategoryReport(){
- return '<section class="card"><h2>Subcategory spending</h2><p class="eyebrow">All recorded expenses</p><input id="subcategoryFilter" placeholder="Search category or subcategory" aria-label="Filter subcategories">'+(totalsBySubcategory().map(r=>'<div class="item-row subcategory-row" data-search="'+esc((categoryMeta(r.category).name+" "+r.subcategory).toLowerCase())+'"><span>'+esc(categoryMeta(r.category).name+" · "+r.subcategory)+'</span><strong>'+fmt(r.amount)+'</strong></div>').join("")||'<p>No spending yet.</p>')+'</section>';
 }
 function totalsByMerchant(rows=spendingRows()) {
   const totals = new Map();
@@ -999,7 +817,7 @@ function showChartDetailSheet(categories, total, transactions) {
             <span style="font-size:12px;font-weight:700;color:#f0f2f5;flex-shrink:0">${fmt(item.price)}</span>
           </div>`;
       }).join("")
-      : `<p style="font-size:11px;color:rgba(240,242,245,.4);margin:4px 0">No itemized orders yet. Import receipts to see top purchases.</p>`;
+      : `<p style="font-size:11px;color:rgba(240,242,245,.4);margin:4px 0">No itemized orders yet. Add items to an expense to see top purchases.</p>`;
 
   sheet.innerHTML = `
     <div style="background:#0e1220;border-radius:18px 18px 0 0;padding:0 16px 36px;width:min(100%,430px);max-height:90vh;overflow-y:auto">
@@ -1220,6 +1038,7 @@ function liteTopUpEditor(tx, mode) {
 function pendingPaymentActions(tx) {
   if (!tx.upiPending) return "";
   return `<div class="actions">
+    ${tx.upiRequest ? `<button class="secondary" data-pay-retry="${esc(tx.id)}">Reopen payment</button>` : ""}
     <button class="secondary" data-pay-confirm="${esc(tx.id)}">Mark paid</button>
     <button class="secondary" data-pay-discard="${esc(tx.id)}">Discard pending</button>
   </div>`;
@@ -1227,6 +1046,7 @@ function pendingPaymentActions(tx) {
 
 function parsePaymentQR(input) {
   const raw = input.trim();
+  if (raw.length > 8192 || /[\r\n\t]/.test(raw)) return null;
   const isAddress = value => /^[a-z0-9._-]+@[a-z0-9._-]+$/i.test(value);
   if (isAddress(raw)) return {query:new URLSearchParams({pa:raw}), address:raw, name:raw, amount:null};
   let url;
@@ -1234,10 +1054,16 @@ function parsePaymentQR(input) {
   if (url.protocol !== "upi:" || url.hostname !== "pay" || !["", "/"].includes(url.pathname) ||
       url.username || url.password || url.port || url.hash) return null;
   const query = url.searchParams;
-  if (["pa","am","cu","sign"].some(key => query.getAll(key).length > 1)) return null;
+  const paymentFields = ["pa","pn","am","cu","sign","tr"];
+  for (const [key,value] of query) {
+    if (paymentFields.includes(key.toLowerCase()) && (key!==key.toLowerCase()||query.getAll(key).length!==1)) return null;
+    if (/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(value)) return null;
+  }
   const address = query.get("pa") || "";
-  const amount = query.has("am") ? parseRupees(query.get("am")) : null;
-  if (!isAddress(address) || (query.has("am") && (!amount || query.get("am").includes(","))) ||
+  // Many static merchant codes encode an open amount as zero.
+  const fixed = query.has("am") && !/^0+(?:\.0{1,2})?$/.test(query.get("am"));
+  const amount = fixed ? parseRupees(query.get("am")) : null;
+  if (!isAddress(address) || (fixed && (!amount || query.get("am").includes(","))) ||
       (query.has("cu") && query.get("cu") !== "INR")) return null;
   return {query, address, name:query.get("pn")?.trim() || address, amount, originalQuery:url.search};
 }
@@ -1247,42 +1073,82 @@ function paymentHandoff(payment, amount, app) {
       (payment.amount !== null && payment.amount !== amount)) return null;
   const scheme = app === "gpay" ? "gpay://upi/pay" : "upi://pay";
   if (payment.query.has("sign")) {
-    return payment.amount === null ? null : scheme + payment.originalQuery;
+    return scheme + payment.originalQuery;
   }
   const query = new URLSearchParams(payment.query);
-  if (!query.has("am")) query.set("am",amount.toFixed(2));
+  if (payment.amount === null) query.set("am",amount.toFixed(2));
   if (!query.get("pn")?.trim()) query.set("pn",payment.address);
   if (!query.has("cu")) query.set("cu","INR");
   if (!query.get("tr")) query.set("tr",uid().replaceAll("-",""));
   return scheme + "?" + query.toString().replaceAll("+","%20");
 }
 
-function showScanPay() {
+function showScanPay(retry) {
+  const previous = retry?.upiPending ? retry : null;
   const dialog = document.createElement("dialog");
   dialog.className = "expense-editor upi-dialog";
-  dialog.innerHTML = `<h2>Scan and Pay</h2>
-    <div class="actions">
-      <button type="button" class="secondary" data-camera>Scan with camera</button>
-      <label class="secondary file-button">Choose QR photo<input type="file" data-qr-file accept="image/*"></label>
+  dialog.innerHTML = `<div class="flex-title"><h2>Scan and Pay</h2><button type="button" class="secondary" data-pay-close>Close</button></div>
+    <label>Payment app<select data-pay-app><option value="gpay">Google Pay</option><option value="upi">Other UPI app</option></select></label>
+    <div data-capture>
+      <p class="page-subtitle">Codes with a fixed amount open your chosen app for review. You approve payment there.</p>
+      <div class="actions">
+        <button type="button" class="secondary" data-camera>Scan with camera</button>
+        <label class="secondary file-button">Choose QR photo<input type="file" data-qr-file accept="image/*"></label>
+      </div>
+      <video hidden playsinline muted aria-label="UPI QR camera preview"></video>
+      <label>Or enter the recipient’s UPI ID<input data-pay-input autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="shop@bank"></label>
     </div>
-    <video hidden playsinline muted aria-label="UPI QR camera preview"></video>
-    <form class="expense-editor">
-      <label>Recipient UPI ID or payment link<input data-pay-input required autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="shop@bank"></label>
-      <p data-payee></p>
-      <label>Amount ₹<input data-pay-amount inputmode="decimal" required></label>
-      <label>Open in<select data-pay-app><option value="gpay">Google Pay</option><option value="upi">Compatible UPI app</option></select></label>
-      <p class="eyebrow">Review the recipient and final amount in your UPI app. Return here to mark the payment paid.</p>
-      <button type="submit" class="primary">Continue to UPI app</button>
-    </form>
-    <p role="status" data-pay-status></p>
-    <button type="button" class="secondary" data-pay-close>Close</button>`;
+    <strong data-payee></strong>
+    <label>Amount ₹<input data-pay-amount inputmode="decimal" required></label>
+    <p role="status" data-pay-status aria-live="polite"></p>
+    <a class="primary" data-handoff>Open Google Pay</a>
+    <button type="button" class="secondary" data-copy hidden>Copy UPI ID</button>
+    <button type="button" class="secondary" data-finish hidden>Review pending payment</button>`;
   document.body.append(dialog);
   const field = name => dialog.querySelector("[data-" + name + "]");
   const video = dialog.querySelector("video");
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d", {willReadFrequently:true});
   const status = message => { field("pay-status").textContent = message; };
-  let stream, timer, scanRequest = 0, payment;
+  let stream, timer, scanRequest = 0, payment, pending = previous;
+  const launch = field("handoff"), amountInput = field("pay-amount"), picker = field("pay-app");
+  const appName = () => picker.value === "gpay" ? "Google Pay" : "UPI app";
+  function refreshLink() {
+    const url = paymentHandoff(payment, parseRupees(amountInput.value), picker.value);
+    launch.textContent = (pending ? "Reopen " : "Open ") + appName();
+    if (url) launch.href = url;
+    else launch.removeAttribute("href");
+    launch.setAttribute("aria-disabled",String(!url));
+    field("copy").hidden = !payment;
+  }
+  // Keep a genuine, user-tappable link if iOS denies a camera-triggered navigation.
+  function rememberPayment() {
+    if (!launch.hasAttribute("href") || !payment) return false;
+    if (!pending) {
+      const tx = {id:uid(),merchant:payment.name,date:localDate(),amount:parseRupees(amountInput.value),
+        category:inferCategory(payment.name),items:[],source:"upiDeepLink",paymentApp:appName(),
+        upiPending:true,upiRequest:"upi://pay" + new URL(launch.href).search};
+      try { persistBrowserTransactions([tx,...state.transactions]); }
+      catch (error) { status("Could not save the pending entry. " + error.message); return false; }
+      pending = tx;
+      payment = parsePaymentQR(tx.upiRequest);
+    }
+    stopCamera();
+    field("capture").hidden = true;
+    amountInput.readOnly = true;
+    field("finish").hidden = false;
+    refreshLink();
+    status("Pending · Check your payment app before trying again. If it didn’t open, tap the link or switch apps above. Mark paid only after success.");
+    return true;
+  }
+  launch.onclick = event => { if (!rememberPayment()) event.preventDefault(); };
+  field("finish").onclick = () => dialog.close();
+  field("copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(payment.address); status("UPI ID copied. Check the recipient in your payment app."); }
+    catch { status("Copy this UPI ID manually · " + payment.address); }
+  };
+  picker.onchange = refreshLink;
+  amountInput.oninput = refreshLink;
   function stopCamera() {
     scanRequest++;
     clearInterval(timer);
@@ -1303,14 +1169,28 @@ function showScanPay() {
     payment = parsePaymentQR(field("pay-input").value);
     field("payee").textContent = payment ? payment.name + (payment.name === payment.address ? "" : " · " + payment.address) : "";
     field("pay-amount").readOnly = payment?.amount != null;
-    field("pay-amount").value = payment?.amount ?? "";
+    amountInput.value = payment?.amount ?? "";
+    refreshLink();
+    status(!payment ? "Enter a UPI ID or scan a payment QR." : !payment.amount ? "Enter the amount, then tap to open your payment app." : "Check the recipient before approving in your payment app.");
   }
   function acceptCode(code) {
-    if (!code || !parsePaymentQR(code)) return false;
+    if (!code || field("capture").hidden) return false;
+    if (!parsePaymentQR(code)) {
+      status("This code doesn’t contain a supported UPI payment. Try the merchant’s UPI QR or enter their ID.");
+      return false;
+    }
     field("pay-input").value = code;
     updatePreview();
     stopCamera();
-    status("UPI QR found. Review the details.");
+    field("capture").hidden = true;
+    if (payment.amount) {
+      if (rememberPayment()) {
+        try { window.location.assign(launch.href); } catch { /* The retry link remains available. */ }
+      }
+    } else {
+      if (payment.query.has("sign")) status("Enter the amount for your record and again in the payment app. The signed QR stays unchanged.");
+      amountInput.focus();
+    }
     return true;
   }
   field("pay-input").addEventListener("input",updatePreview);
@@ -1342,13 +1222,14 @@ function showScanPay() {
     const file = field("qr-file").files[0];
     if (!file) return;
     stopCamera();
+    const photoRequest = scanRequest;
     const imageURL = URL.createObjectURL(file);
     try {
       if (!window.jsQR) await loadScript("./vendor/jsQR.js");
       const image = new Image();
       image.src = imageURL;
       await image.decode();
-      if (dialog.open && !acceptCode(decode(image,image.naturalWidth,image.naturalHeight))) status("No valid UPI QR found in that photo.");
+      if (dialog.open && photoRequest === scanRequest && !field("capture").hidden && !acceptCode(decode(image,image.naturalWidth,image.naturalHeight))) status("No valid UPI QR found in that photo.");
     } catch { status("Could not read that photo. Try a clear QR image."); }
     finally { URL.revokeObjectURL(imageURL); }
   };
@@ -1359,23 +1240,22 @@ function showScanPay() {
     stopCamera();
     document.removeEventListener("visibilitychange",onHide);
     dialog.remove();
+    if (pending) {
+      if(state.tab==="orders")render();else navigate("orders");
+      document.querySelector('[data-pay-confirm="'+pending.id+'"]')?.scrollIntoView({block:"center"});
+    }
   };
-  dialog.querySelector("form").onsubmit = event => {
-    event.preventDefault();
-    const amount = parseRupees(field("pay-amount").value);
-    const app = field("pay-app").value;
-    const url = paymentHandoff(payment, amount, app);
-    if (!url) { status("Check the recipient and amount. For a signed QR without an amount, scan it in your UPI app."); return; }
-    const transaction = {id:uid(),merchant:payment.name,date:localDate(),amount,category:inferCategory(payment.name),
-      items:[],source:"upiDeepLink",paymentApp:app === "gpay" ? "Google Pay" : "UPI",upiPending:true};
-    try { persistBrowserTransactions([transaction,...state.transactions]); }
-    catch (error) { status("Could not save the pending entry. " + error.message); return; }
-    stopCamera();
-    dialog.close();
-    state.tab = "orders";
-    render();
-    window.location.href = url;
-  };
+  if (previous) {
+    picker.value = previous.paymentApp === "Google Pay" ? "gpay" : "upi";
+    field("pay-input").value = previous.upiRequest;
+    field("capture").hidden = true;
+    updatePreview();
+    amountInput.value = previous.amount;
+    amountInput.readOnly = true;
+    field("finish").hidden = false;
+    refreshLink();
+    status("Check whether this payment already succeeded before reopening.");
+  }
   dialog.showModal();
 }
 
@@ -1399,51 +1279,88 @@ function openHousehold(root) {
   function field(label,path,value,type="text",attrs="") {
     return `<label>${esc(label)}<input data-path="${path}" type="${type}" value="${esc(value)}" ${attrs}></label>`;
   }
+  const moneyField=(label,path,value)=>field(label,path,value || "","number",'min="0" step=".01" inputmode="decimal" placeholder="0"');
+  const remove=(kind,i)=>`<button class="secondary" type="button" data-remove="${kind}" data-index="${i}" aria-label="Remove ${kind==="costs"?"budget line":"responsibility"} ${i+1}">×</button>`;
+  let undo;
   function draw() {
-    root.innerHTML=`<h1>Household plan</h1><form class="expense-editor" id="householdForm">
-      ${plan.people.map((p,i)=>`<section class="card expense-fields"><h2>Partner ${i?"B":"A"}</h2>
-        ${field("Name",`people.${i}.name`,p.name,"text","required")}
-        ${field("Monthly take-home ₹",`people.${i}.income`,p.income,"number",'min="0" step=".01" required')}
-        <details><summary>Time in a typical week</summary>${Object.entries({sleep:"Sleep",work:"Work and commute",care:"Home and care",study:"Protected learning"}).map(([k,label])=>field(label+" (hours)",`people.${i}.${k}`,p[k],"number",'min="0" max="168" step=".5" required')).join("")}<p data-time="${i}"></p></details></section>`).join("")}
-      <section class="card expense-fields"><h2>Shared monthly budget</h2>${plan.costs.map((c,i)=>field("Expense or savings goal",`costs.${i}.name`,c.name)+field("Monthly amount ₹",`costs.${i}.amount`,c.amount,"number",'min="0" step=".01" required')+`<button class="secondary" type="button" data-remove="costs" data-index="${i}">Remove budget line</button>`).join("")}
-      <button type="button" class="secondary" data-add="costs">Add budget line</button></section>
-      <section class="card expense-fields"><h2>Contributions</h2><label>Split<select data-path="custom"><option value="" ${!plan.custom?"selected":""}>Proportional to income</option><option value="custom" ${plan.custom?"selected":""}>Choose our own</option></select></label>
-      <div data-custom>${field("Partner A’s share (%)","percent",plan.percent,"number",'min="0" max="100" step=".1" required')}</div><div data-shares></div></section>
-      <section class="card expense-fields"><h2>Responsibilities</h2>${plan.duties.map((d,i)=>field("Responsibility",`duties.${i}.name`,d.name)+`<label>Owns planning and follow-up<select data-path="duties.${i}.owner">${["Together","A","B","Discuss together"].map((v,j)=>`<option value="${v}" ${v===d.owner?"selected":""}>${esc([v,plan.people[0].name,plan.people[1].name,v][j])}</option>`).join("")}</select></label><button type="button" class="secondary" data-remove="duties" data-index="${i}">Remove responsibility</button>`).join("")}
-      <button type="button" class="secondary" data-add="duties">Add responsibility</button></section>
-      <section class="card expense-fields"><h2>Next check-in</h2>${field("Life stage or upcoming change","stage",plan.stage)}${field("Support, rotation or changes to discuss","agreement",plan.agreement)}${field("Revisit together","review",plan.review,"date")}</section>
-      <p>Saved in this web app on this device. Planning a contribution does not move money.</p><button class="primary">Save household plan</button><p role="status" data-status></p></form>`;
+    const open=[...root.querySelectorAll("details[open]")].map(d=>d.dataset.person);
+    root.innerHTML=`<h1 class="screen-title">Household plan</h1>
+      <form class="expense-editor" id="householdForm">
+      <div class="partners">${plan.people.map((p,i)=>`<section class="card partner">
+        <h2><i class="dot"></i> Partner ${i?"B":"A"}</h2>
+        <div class="plan-pair">${field("Name",`people.${i}.name`,p.name,"text","required")}
+        ${moneyField("Take-home ₹ / month",`people.${i}.income`,p.income)}</div>
+        <details data-person="${i}" ${open.includes(String(i))?"open":""}><summary>Time in a typical week</summary>
+        <div class="plan-pair">${Object.entries({sleep:"Sleep",work:"Work and commute",care:"Home and care",study:"Protected learning"}).map(([k,label])=>field(label+" (h)",`people.${i}.${k}`,p[k],"number",'min="0" max="168" step=".5" required')).join("")}</div><p data-time="${i}"></p></details></section>`).join("")}</div>
+      <aside class="card contributions"><h2>Contributions</h2>
+        <label>Split<select data-path="custom"><option value="" ${!plan.custom?"selected":""}>Proportional to income</option>
+          <option value="equal" ${plan.custom&&plan.equal?"selected":""}>Equal halves</option>
+          <option value="custom" ${plan.custom&&!plan.equal?"selected":""}>Choose our own</option></select></label>
+        <div data-custom>${field("Partner A’s share (%)","percent",plan.percent,"number",'min="0" max="100" step=".1" required')}</div>
+        <div data-shares aria-live="polite"></div>
+        <button class="primary">Save household plan</button><p role="status" data-status>Changes save on this device.</p>
+      </aside>
+      <section class="card plan-list"><div class="flex-title"><h2>Shared monthly budget</h2><strong data-budget></strong></div>
+        ${plan.costs.map((c,i)=>`<div class="plan-row">${field("Expense or goal",`costs.${i}.name`,c.name)}${moneyField("Amount ₹",`costs.${i}.amount`,c.amount)}${remove("costs",i)}</div>`).join("")}
+        <button type="button" class="secondary" data-add="costs">+ Add budget line</button>
+        ${undo?.kind==="costs"?'<button type="button" class="secondary" data-undo>Undo removal</button>':""}</section>
+      <section class="card plan-list"><h2>Responsibilities</h2>
+        ${plan.duties.map((d,i)=>`<div class="plan-row duty">${field("Task",`duties.${i}.name`,d.name)}
+          <label>Who plans it<select data-path="duties.${i}.owner">${["Together","A","B","Discuss together"].map(v=>`<option value="${v}" ${v===d.owner?"selected":""}>${v}</option>`).join("")}</select></label>${remove("duties",i)}</div>`).join("")}
+        <button type="button" class="secondary" data-add="duties">+ Add responsibility</button>
+        ${undo?.kind==="duties"?'<button type="button" class="secondary" data-undo>Undo removal</button>':""}</section>
+      <section class="card plan-list"><h2>Next check-in</h2>${field("Life stage or upcoming change","stage",plan.stage)}${field("Support, rotation or changes to discuss","agreement",plan.agreement)}${field("Revisit together","review",plan.review,"date")}</section>
+    </form>`;
     refresh();
   }
   function refresh() {
     const total=plan.costs.reduce((n,c)=>n+Math.round(c.amount*100),0);
     const [a,b]=plan.people, income=a.income+b.income;
-    const first=plan.custom?Math.round(total*plan.percent/100):income?Math.round(total*a.income/income):0;
-    root.querySelector("[data-custom]").hidden=!plan.custom;
-    root.querySelector('[data-path="percent"]').disabled=!plan.custom;
+    const ratio=plan.custom?plan.percent/100:income?a.income/income:0;
+    const first=Math.round(total*ratio);
+    root.querySelector("[data-custom]").hidden=!plan.custom||plan.equal;
+    root.querySelector('[data-path="percent"]').disabled=!plan.custom||plan.equal;
     root.querySelectorAll('select[data-path$=".owner"]').forEach(select=>{
       select.options[1].textContent=a.name||"Partner A";
       select.options[2].textContent=b.name||"Partner B";
     });
-    root.querySelector("[data-shares]").innerHTML=`<p>Monthly budget <strong>${fmt(total/100)}</strong> · Annual allocation ${fmt(total*12/100)}</p>`+
-      (income||plan.custom||!total ? plan.people.map((p,i)=>{const share=(i?total-first:first)/100;return `<p><strong>${esc(p.name)}</strong> contributes ${fmt(share)} · remaining ${fmt(p.income-share)}</p>`;}).join("")+"<p>If one partner pays everything upfront, the other reimburses their own share.</p>" : "<p>Enter take-home income or choose a custom split.</p>");
+    root.querySelector("[data-budget]").textContent=fmt(total/100);
+    root.querySelector("[data-shares]").innerHTML=`<span class="eyebrow">Monthly budget</span>
+      <strong class="plan-total">${fmt(total/100)}</strong><small>${fmt(total*12/100)} per year</small>`+
+      (income||plan.custom ? `<div class="share-track"><div style="width:${Math.max(0,Math.min(100,ratio*100))}%"></div></div>`+
+        plan.people.map((p,i)=>{
+          const share=(i?total-first:first)/100,left=Math.round((p.income-share)*100)/100;
+          return `<div class="person-share"><div class="flex-title"><strong><i class="dot"></i> ${esc(p.name)} · ${Number(((i?1-ratio:ratio)*100).toFixed(1))}%</strong><strong>${fmt(share)}</strong></div>
+            <small class="${left<0?"shortfall":""}">${left<0?fmt(-left)+" short · adjust the split or budget":fmt(left)+" left for personal use"}</small></div>`;
+        }).join("") : "<p>Enter take-home pay for an income-based split, or choose a split above.</p>");
     plan.people.forEach((p,i)=>{const free=168-p.sleep-p.work-p.care-p.study;root.querySelector('[data-time="'+i+'"]').textContent=free>=0?free+" unallocated hours per week":"Estimates exceed a week by "+(-free)+" hours.";});
+  }
+  function save() {
+    const status=root.querySelector("[data-status]");
+    if(!root.querySelector("form").checkValidity()){status.textContent="Check the highlighted fields before saving.";return;}
+    try {localStorage.setItem(key,JSON.stringify(plan));status.textContent="Household plan saved.";}
+    catch {status.textContent="Could not save. Your edits are still here.";}
   }
   draw();
   root.oninput=e=>{
     const el=e.target;if(!el.dataset.path)return;
     const parts=el.dataset.path.split("."), prop=parts.pop(), target=parts.reduce((o,k)=>o[k],plan);
-    target[prop]=prop==="custom"?!!el.value:el.type==="number"?Number(el.value):el.value;
-    root.querySelector("[data-status]").textContent="Unsaved changes"; refresh();
+    if(prop==="custom"){
+      plan.custom=!!el.value;plan.equal=el.value==="equal";
+      if(plan.equal){plan.percent=50;root.querySelector('[data-path="percent"]').value=50;}
+    }else target[prop]=el.type==="number"?Number(el.value):el.value;
+    refresh();save();
   };
   root.onclick=e=>{
     const {add,remove,index}=e.target.dataset;
     if(add)plan[add].push(add==="costs"?{name:"",amount:0}:{name:"",owner:"Together"});
-    else if(remove)plan[remove].splice(Number(index),1);else return;
-    draw(); root.querySelector("[data-status]").textContent="Unsaved changes";
+    else if(remove)undo={kind:remove,index,item:plan[remove].splice(Number(index),1)[0]};
+    else if(e.target.hasAttribute("data-undo")&&undo){plan[undo.kind].splice(Number(undo.index),0,undo.item);undo=null;}
+    else return;
+    draw();save();
+    if(add)root.querySelector(`[data-path="${add}.${plan[add].length-1}.name"]`).focus();
   };
-  root.onsubmit=e=>{e.preventDefault();try{localStorage.setItem(key,JSON.stringify(plan));draw();root.querySelector("[data-status]").textContent="Household plan saved.";}
-    catch{root.querySelector("[data-status]").textContent="Could not save. Your edits are still here."; }};
+  root.onsubmit=e=>{e.preventDefault();save();};
 }
 
 function dashboardRows() {
@@ -1528,17 +1445,17 @@ function expenseMatches(tx, filters={}){
 }
 function orders(){
  return '<div class="expenses-heading"><h1 class="screen-title">History</h1><p class="page-subtitle">Your debits and credits</p></div>'+
- '<div class="expense-toolbar"><button class="primary" id="manualOrder">+ Expense</button><button class="secondary" id="manualCredit">+ Credit</button><details class="expense-tools"><summary>Tools <span aria-hidden="true">⌄</span></summary><div class="expense-tool-menu"><button class="secondary" id="manualLite">+ UPI Lite top-up</button><button class="secondary" data-scan-pay>Scan and Pay</button><button class="secondary" id="merchantIconsBtn">Merchant icons</button><button class="secondary" id="syncBtn">Encrypted sync</button><button class="secondary" id="addCategoryBtn">Create custom category</button></div></details></div>'+
+ '<div class="expense-toolbar"><button class="primary" id="manualOrder">+ Expense</button><button class="secondary" id="manualCredit">+ Credit</button><button class="secondary" data-tab="sources">Export &amp; restore</button><details class="expense-tools"><summary>Tools <span aria-hidden="true">⌄</span></summary><div class="expense-tool-menu"><button class="secondary" id="manualLite">+ UPI Lite top-up</button><button class="secondary" data-scan-pay>Scan and Pay</button><button class="secondary" id="merchantIconsBtn">Merchant icons</button><button class="secondary" id="syncBtn">Encrypted sync</button><button class="secondary" id="addCategoryBtn">Create custom category</button></div></details></div>'+
  '<section class="card order-filters"><label class="order-search-label">Search expenses<input id="orderSearch" type="search" placeholder="Merchant, item or invoice" autocomplete="off"></label>'+
  '<details id="orderFilterDetails" class="filter-details"><summary>Filters &amp; sorting <span id="orderFilterCount" class="filter-count" hidden></span></summary>'+
  '<div class="filter-grid"><label class="filter-category">Category<select id="orderCategory"><option value="">All categories</option>'+categoryOptions("")+'</select></label>'+
  '<label class="filter-date">From<input id="orderFrom" type="date"></label><label class="filter-date">To<input id="orderTo" type="date"></label>'+
  '<label class="filter-sort">Sort by<select id="orderSort"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="high">Highest amount</option><option value="low">Lowest amount</option></select></label>'+
  '<button class="secondary filter-clear" id="clearOrderFilters">Clear filters</button></div></details></section>'+
- '<section class="order-summary" id="orderSummary" role="status"><div><span class="summary-label">Matching transactions</span><strong id="orderCount">0 expenses</strong></div><div class="summary-total"><span class="summary-label">Debits</span><strong id="orderTotal">'+fmt(0)+'</strong><span class="summary-label">Credits</span><strong id="creditTotal"></strong></div></section>'+
+ '<section class="order-summary" id="orderSummary" role="status"><div><span class="summary-label">Matching transactions</span><strong id="orderCount">0 expenses</strong></div><div class="summary-total"><span class="summary-label">Debits</span><strong id="orderTotal">'+fmt(0)+'</strong></div><div class="summary-total"><span class="summary-label">Credits</span><strong id="creditTotal"></strong></div></section>'+
  '<section class="card order-results" id="orderResults">'+
  [...state.transactions].sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(tx=>'<div class="order-entry" data-tx-id="'+esc(tx.id)+'">'+transactionRow(tx,true)+pendingPaymentActions(tx)+'<div id="edit-'+esc(tx.id)+'" hidden></div></div>').join("")+
- '<div id="noOrderResults" class="expense-empty" hidden><span class="empty-symbol" aria-hidden="true">＋</span><h2 id="emptyTitle">No transactions yet</h2><p id="emptyDescription">Add your first purchase or import a receipt to get started.</p><button class="secondary" id="emptyAddExpense">Add first expense</button></div></section>';
+ '<div id="noOrderResults" class="expense-empty" hidden><span class="empty-symbol" aria-hidden="true">＋</span><h2 id="emptyTitle">No transactions yet</h2><p id="emptyDescription">Record a purchase, salary or refund to get started.</p><button class="secondary" id="emptyAddExpense">Add first expense</button></div></section>';
 }
 function filterOrders(){
  const value=id=>document.getElementById(id)?.value||"";
@@ -1556,7 +1473,7 @@ function filterOrders(){
  const empty=document.getElementById("noOrderResults"),first=state.transactions.length===0;
  empty.hidden=count!==0;
  document.getElementById("emptyTitle").textContent=first?"No transactions yet":"No matching transactions";
- document.getElementById("emptyDescription").textContent=first?"Add your first purchase or import a receipt to get started.":"Try another search or clear your filters.";
+ document.getElementById("emptyDescription").textContent=first?"Record a purchase, salary or refund to get started.":"Try another search or clear your filters.";
  document.getElementById("emptyAddExpense").hidden=!first;
  root.appendChild(empty);
 }
@@ -1590,31 +1507,21 @@ function showMerchantIcons(){
  q("closeIcon").onclick=()=>dialog.close();dialog.addEventListener("close",()=>dialog.remove());dialog.showModal();show();
 }
 
-// ─── Import screen ────────────────────────────────────────────────────────────
-function importScreen() {
-  return `
-    <h1 class="screen-title">Import receipt</h1>
-    ${state.parsed ? "" : `<section class="card">
-      <label class="eyebrow" for="receiptText">Paste order text from Amazon, Swiggy, Blinkit…</label>
-      <textarea id="receiptText" aria-label="Order text"
-        placeholder="Paste order text from Amazon, Swiggy, Blinkit, Zomato…">${esc(state.receiptText)}</textarea>
-      <div class="actions import-actions">
-        <button class="primary" id="parseText">Parse text</button>
-        <label class="secondary file-button" aria-label="Upload PDF or screenshot">
-          Choose PDF or photo<input id="imageInput" type="file" accept="image/*,application/pdf" />
-        </label>
-        <button class="secondary" id="loadSample" aria-label="Load sample">Load example</button>
-        <button class="secondary" id="resetText" aria-label="Clear">Clear text</button>
-      </div>
+// Manual entry and draft recovery
+function entryScreen() {
+  const draft = state.draft;
+  return `<h1 class="screen-title">${draft ? draft.creditKind ? "Add credit" : draft.liteTopUp ? "UPI Lite top-up" : "Add expense" : "New transaction"}</h1>
+    ${state.receiptText ? `<details class="card"><summary>Previous draft notes</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(state.receiptText)}</pre></details>` : ""}
+    ${draft ? `<section class="card">${expenseEditor(draft,"import")}</section>` : `<section class="card entry-options">
+      <button class="primary" data-new="expense">Add expense</button>
+      <button class="secondary" data-new="credit">Add credit</button>
+      <button class="secondary" data-new="lite">UPI Lite top-up</button>
+      <button class="secondary" data-scan-pay>Scan and Pay</button>
     </section>`}
-    <div id="parsedSlot">${state.parsed ? parsedCard(state.parsed) : ""}</div>
-    ${state.parsed ? '<button class="secondary" id="discardImportDraft">Discard draft</button>' : ""}
-    <p id="draftStatus" class="eyebrow" role="status"></p>
-    <p class="eyebrow" id="importStatus">Paste receipt text, upload a PDF/photo, or add an expense manually. OCR runs on this device; the first use needs an internet connection.</p>`;
+    ${draft||state.receiptText ? '<button class="secondary" id="discardImportDraft">Discard draft</button>' : ""}
+    <p id="draftStatus" class="eyebrow" role="status">${draft?"Your draft is saved on this device.":""}</p>`;
 }
 
-// ─── Parsed card ──────────────────────────────────────────────────────────────
-function parsedCard(parsed) {return '<section class="card"><h2>Review '+(parsed.creditKind?'credit':parsed.liteTopUp?'UPI Lite top-up':'expense')+'</h2>'+expenseEditor(parsed,"import")+'</section>';}
 function subcategoryOptions(category,selected){
  const subs=categoryMeta(category).subs||[];
  const values=selected&&!subs.includes(selected)?[selected,...subs]:subs;
@@ -1667,7 +1574,7 @@ function readExpenseForm(form,original){
 
 function commitExpense(form){
  const editing=form.dataset.expenseMode==="edit";
- const original=editing?state.transactions.find(t=>t.id===form.dataset.expenseId):state.parsed;
+ const original=editing?state.transactions.find(t=>t.id===form.dataset.expenseId):state.draft;
  if(!original)return;
  const tx=readExpenseForm(form,original);
  tx.merchant=tx.merchant.trim();
@@ -1682,16 +1589,16 @@ function commitExpense(form){
  // Persist first, so a failed write cannot discard the draft or existing records.
  try{persistBrowserTransactions(next);}catch(e){alert("Could not save: "+e.message+". Your draft remains open.");return;}
  state.transactions=next;
- if(!editing){state.parsed=null;state.receiptText="";persistImportDraft();}
+ if(!editing){state.draft=null;state.receiptText="";persistImportDraft();}
  state.tab="orders";render();
 }
 
 function bindExpenseEditors(){
- document.querySelectorAll(".expense-editor").forEach(form=>{
+ document.querySelectorAll("form[data-expense-mode]").forEach(form=>{
    if(form.dataset.bound==="true")return;form.dataset.bound="true";
    const saveDraft = ()=>{
-     if(form.dataset.expenseMode !== "import" || form.dataset.expenseId !== state.parsed?.id) return;
-     state.parsed = readExpenseForm(form,state.parsed);
+     if(form.dataset.expenseMode !== "import" || form.dataset.expenseId !== state.draft?.id) return;
+     state.draft = readExpenseForm(form,state.draft);
      persistImportDraft();
    };
    if(form.querySelector("[data-credit]") || form.hasAttribute("data-lite-topup")) {
@@ -1711,16 +1618,17 @@ function bindExpenseEditors(){
 }
 
 // ─── Insights screen ──────────────────────────────────────────────────────────
+function monthReport(rows,month) {
+  const confirmed=rows.filter(t=>!t.upiPending&&t.date?.startsWith(month+"-"));
+  const purchases=confirmed.filter(t=>!t.creditKind&&!t.liteTopUp);
+  const credits=confirmed.filter(t=>t.creditKind);
+  const sum=list=>list.reduce((s,t)=>s+Math.round(t.amount*100),0)/100;
+  const spend=sum(purchases),received=sum(credits),refunds=sum(credits.filter(t=>t.creditKind==="Refund"));
+  return {month,purchases,credits,spend,received,refunds,net:Math.round((received-spend)*100)/100,
+    bank:sum(confirmed.filter(t=>!t.creditKind&&!t.liteFundingID))};
+}
 function insights() {
   const priceAlerts = computePriceInsights(spendingRows());
-  const categories  = totalsByCategory();
-  const merchants   = totalsByMerchant();
-  const total       = spendingRows().reduce((s, tx) => s + tx.amount, 0);
-  const ordersCount = spendingRows().length;
-  const avgOrder    = ordersCount > 0 ? total / ordersCount : 0;
-  const topCat      = categories[0];
-  const topMerchant = merchants[0];
-
   const alertHtml = priceAlerts.length ? priceAlerts.map(a=>{
     const change=a.pct===0?"Unchanged":a.pct>0?"Increased":"Decreased";
     const unit=a.unit==="unspecified"?"recorded pack (size unconfirmed)":a.unit;
@@ -1728,36 +1636,66 @@ function insights() {
     return '<section class="card insight-card"><div class="insight-top"><span>'+change+'</span><strong>'+(a.pct>0?"+":"")+a.pct+'%</strong></div><h3>'+esc(a.itemName)+'</h3><p>'+fmt(a.prevPrice)+' → '+fmt(a.latestPrice)+' / '+esc(unit)+'</p><p>'+a.events.length+' observations · Lowest recorded: '+esc(cheapest.merchant)+' '+fmt(cheapest.price)+'</p>'+a.events.map(e=>'<div class="item-row"><span>'+esc(e.date+' · '+e.merchant)+'</span><strong>'+fmt(e.price)+'</strong></div>').join("")+'</section>';
   }).join("") : '<section class="card insight-card"><h3>No comparable purchases yet</h3><p>Add two dated purchases of the same product and compatible size to see its history, across retailers.</p></section>';
 
-  return `
-    <h1 class="screen-title">Insights</h1>
-    ${subcategoryReport()}
-    ${alertHtml}
-    ${topCat ? `
-    <section class="card insight-card">
-      <div class="insight-top"><span>${esc(topCat.emoji)} Top category</span><strong>${Math.round(total>0 ? (topCat.value / total) * 100 : 0)}% of spend</strong></div>
-      <h3>${esc(topCat.name)}</h3>
-      <p>${fmt(topCat.value)} across all orders</p>
-    </section>` : ""}
-    ${topMerchant ? `
-    <section class="card insight-card">
-      <div class="insight-top"><span>Highest spending merchant</span><strong>${spendingRows().filter(tx => tx.merchant === topMerchant.name).length} orders</strong></div>
-      <h3>${esc(topMerchant.name)}</h3>
-      <p>${fmt(topMerchant.value)} total spend</p>
-    </section>` : ""}
-    <section class="card insight-card">
-      <div class="insight-top"><span>Average order size</span></div>
-      <h3>${fmt(avgOrder)}</h3>
-      <p>across ${ordersCount} order${ordersCount !== 1 ? "s" : ""}</p>
+  const selected=state.insightMonth||state.dashboardMonth;
+  const dateFor=m=>new Date(m+"-01T12:00:00");
+  const label=m=>dateFor(m).toLocaleDateString("en-IN",{month:"long",year:"numeric"});
+  const anchor=state.chartEnd||selected;
+  const history=Array.from({length:6},(_,i)=>{
+    const d=dateFor(anchor);d.setMonth(d.getMonth()+i-5);
+    return monthReport(state.transactions,localDate(d).slice(0,7));
+  });
+  const peak=Math.max(...history.flatMap(r=>[r.received,r.spend]));
+  const current=monthReport(state.transactions,selected);
+  const {purchases,credits,spend,received,refunds,net,bank}=current;
+  const date=dateFor(selected);date.setMonth(date.getMonth()-1);
+  const previous=localDate(date).slice(0,7);
+  const cutoff=selected===localDate().slice(0,7)?new Date().getDate():31;
+  const throughDay=rows=>rows.filter(t=>Number(t.date.slice(-2))<=cutoff);
+  const last=monthReport(throughDay(state.transactions),previous);
+  const diff=Math.round((monthReport(throughDay(purchases),selected).spend-last.spend)*100)/100;
+  const categories=totalsByCategory(purchases);
+  const merchants=totalsByMerchant(purchases);
+  const subcategories=totalsBySubcategory(purchases);
+  const compared=last.spend&&throughDay(purchases).length ?
+    `${diff===0?"Unchanged":fmt(Math.abs(diff))+(diff>0?" more":" less")} than ${label(previous)}${cutoff<31?" through day "+cutoff:""}.`:
+    "Record spending in both months to compare.";
+  const series=(value,name)=>`<i class="${name}" style="height:${value?Math.max(2,value/peak*100):0}%"></i>`;
+  const lines=rows=>rows.map(t=>`<div class="flex-title breakdown"><span>${esc(t.merchant)} · ${esc(t.date.slice(-2))} ${esc(t.creditKind||"")}</span><strong>${fmt(t.amount)}</strong></div>`).join("");
+  const latest=state.transactions.filter(t=>!t.upiPending&&/^\d{4}-\d\d-/.test(t.date)).map(t=>t.date.slice(0,7)).sort().at(-1);
+  return `<div class="flex-title insight-head"><h1 class="screen-title">Insights</h1>
+    <div class="month-switch"><button class="secondary" data-period="-1" aria-label="Earlier month">‹</button>
+    <button class="secondary" data-period="0" aria-label="Insights for this month">${label(selected)}</button>
+    <button class="secondary" data-period="1" aria-label="Later month">›</button></div></div>
+    <div class="insight-grid">
+    <section class="card pulse">
+      <span class="eyebrow">Credits minus spending</span><div class="net-value ${net<0?"shortfall":""}">${fmt(net)}</div>
+      <div class="flow-pair"><div><i class="dot"></i> Credits<strong>${fmt(received)}</strong></div>
+      <div><i class="dot peach"></i> Spending<strong>${fmt(spend)}</strong></div></div>
+      <p>${compared}</p>
+      <details><summary>How these totals work</summary>
+        <p>Credits include ${fmt(refunds)} in refunds. Spending counts UPI Lite purchases when you use the wallet. Bank and other debits of ${fmt(bank)} include top-ups instead. Pending payments are excluded.</p>
+        ${lines(credits)}</details>
     </section>
-    <section class="card">
-      <div class="section-label">How to import orders</div>
-      ${[
-    ["📋","Copy and paste","Works now — grab order confirmation text from any app and paste it into the Import tab."],
-    ["📤","Share extension","Native iOS share sheet integration is the next step. For now, Safari share → Copy works."],
-    ["📄","PDF or photo","Import a receipt, review extracted fields, and correct uncertain items before saving."]
-  ].map(([icon, title, text]) => `
-        <div class="source-row"><div class="source-icon">${icon}</div><div><strong>${title}</strong><p>${text}</p></div></div>`).join("")}
-    </section>`;
+    <section class="card trend"><h2>Six months at a glance</h2>
+      <p>Select a month to explore its totals.</p>
+      <div class="flow-chart">${history.map((r,i)=>`<button data-period-month="${r.month}" aria-pressed="${r.month===selected}" style="--index:${i}" aria-label="${label(r.month)}, credits ${fmt(r.received)}, spending ${fmt(r.spend)}">
+        <span>${series(r.received,"in")}${series(r.spend,"out")}</span>
+        ${dateFor(r.month).toLocaleDateString("en-IN",{month:"short"})}</button>`).join("")}</div>
+      <small><i class="dot"></i> Credits &nbsp; <i class="dot peach"></i> Spending &nbsp; · &nbsp; Peak ${fmt(peak)}</small>
+    </section>
+    ${purchases.length?`<section class="card breakdown-list"><h2>Where it went</h2>
+      <p>Open a category to see the breakdown.</p>
+      ${categories.map(c=>`<details><summary><span class="flex-title"><span>${esc(c.name)}</span><strong>${fmt(c.value)}</strong></span>
+      <span class="share-track"><span style="width:${spend?100*c.value/spend:0}%"></span></span></summary>
+      ${subcategories.filter(s=>s.category===c.id).map(s=>`<div class="flex-title breakdown"><span>${esc(s.subcategory)}</span><span>${fmt(s.amount)}</span></div>`).join("")}</details>`).join("")}</section>
+      <section class="card breakdown-list"><h2>Top merchants</h2><p>${purchases.length} purchases · ${fmt(spend/purchases.length)} on average</p>
+        ${merchants.map(m=>`<details><summary>${esc(m.name)} <strong>${fmt(m.value)}</strong></summary>${lines(purchases.filter(t=>t.merchant===m.name))}</details>`).join("")}</section>`:
+      `<section class="card blank-spend"><h2>No purchases in ${label(selected)}</h2>
+        <p>Add an expense to see category and merchant breakdowns.</p>
+        <div class="actions"><button class="primary" data-new="expense">Add expense</button>
+        ${latest&&latest!==selected?`<button class="secondary" data-jump="${latest}">Go to ${label(latest)}</button>`:""}</div></section>`}
+    </div>
+    <details class="card prices"><summary>Product price history · All months (${priceAlerts.length})</summary>${alertHtml}</details>`;
 }
 
 // ─── Render ───────────────────────────────────────────────────────────────────
@@ -1793,11 +1731,11 @@ function render() {
         ${extraPage ? `<section class="screen active" id="toolScreen"><button class="secondary tool-back" data-tab="more">‹ More</button>
           <h1 class="screen-title">${esc(toolTitle)}</h1><div id="toolContent"></div></section>` : ""}
         <section class="screen ${state.tab === "orders"    ? "active" : ""}" id="orders">${orders()}</section>
-        <section class="screen ${state.tab === "import"    ? "active" : ""}" id="import">${importScreen()}</section>
-        <section class="screen ${state.tab === "insights"  ? "active" : ""}" id="insights">${insights()}</section>
+        <section class="screen ${state.tab === "import"    ? "active" : ""}" id="import">${entryScreen()}</section>
+        <section class="screen ${state.tab === "insights"  ? "active" : ""}" id="insights">${state.tab==="insights"?insights():""}</section>
       </main>
       <nav class="tabbar" aria-label="App navigation">
-        ${[["dashboard","◔","Home"],["orders","☷","History"],["import","↥","Import"],["insights","◌","Insights"],["more","•••","More"]]
+        ${[["dashboard","◔","Home"],["orders","☷","History"],["import","＋","Add"],["insights","◌","Insights"],["more","•••","More"]]
       .map(([id, icon, label]) => `
             <button class="tab ${activeTab === id ? "active" : ""}" data-tab="${id}" aria-label="${label}" ${activeTab === id ? 'aria-current="page"' : ""}>
               <span class="tab-icon" aria-hidden="true">${icon}</span><span class="tab-label">${label}</span>
@@ -1808,73 +1746,14 @@ function render() {
   if(state.tab==="household") openHousehold(document.getElementById("household"));
   if(extraPage) tools.show(state.tab, document.getElementById("toolContent"), {
     categories:totalsByCategory, expenses:spendingRows(), today:localDate, money:fmt, escape:esc, id:uid,
-    sync:showSyncDialog, pay:showScanPay, navigate
+    sync:showSyncDialog, backup:showBackup, pay:showScanPay, navigate
   });
 
-  const statusEl = document.querySelector("#importStatus");
-  if (statusEl && window.isSecureContext === false && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
-    statusEl.textContent = "This app is running without HTTPS. Some browser features may fail on remote HTTP origins.";
-  }
 }
 
-// ─── Category review modal ────────────────────────────────────────────────────
-function showCategoryReviewModal(parsed) {
-  const seenNames = new Set();
-  parsed.items = parsed.items.filter(i => {
-    const k = i.name.toLowerCase().trim();
-    if (seenNames.has(k)) return false;
-    seenNames.add(k);
-    return true;
-  });
-  const uncertain = parsed.items.filter(i => i.confidence === "low");
-  if (uncertain.length === 0) return;
-
-  const cats = allCategories();
-  const modal = document.createElement("div");
-  modal.id = "catModal";
-  modal.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:1000;display:flex;align-items:flex-end;justify-content:center";
-  modal.innerHTML = `
-    <div style="background:#0e1220;border-radius:18px 18px 0 0;padding:20px 16px 32px;width:min(100%,430px);max-height:80vh;overflow:auto">
-      <p style="font-size:11px;color:rgba(240,242,245,.5);margin:0 0 14px">These items weren't recognised. Pick a category — your choice is saved for next time.</p>
-      ${uncertain.map((item, idx) => `
-        <div style="margin-bottom:14px">
-          <div style="font-size:12px;font-weight:600;margin-bottom:6px;color:#f0f2f5">${esc(item.name)}</div>
-          <div style="display:flex;flex-wrap:wrap;gap:5px">
-            ${cats.map(c => `<button data-item="${idx}" data-cat="${esc(c.id)}"
-              style="font-size:10px;font-weight:600;padding:4px 8px;border-radius:6px;border:.5px solid rgba(255,255,255,.15);background:${item.category === c.id ? "#00C9A7" : "rgba(255,255,255,.07)"};color:${item.category === c.id ? "#080b14" : "#f0f2f5"};cursor:pointer">
-              ${esc(c.emoji)} ${esc(c.name)}</button>`).join("")}
-          </div>
-        </div>`).join("")}
-      <button id="doneReview" style="width:100%;background:#00C9A7;color:#080b14;border:0;border-radius:8px;padding:10px;font-weight:700;font-size:13px;margin-top:8px">Done</button>
-    </div>`;
-  document.body.appendChild(modal);
-
-  const selections = Object.fromEntries(uncertain.map((item, i) => [i, item.category]));
-  modal.querySelectorAll("[data-item]").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const idx = Number(btn.dataset.item);
-      selections[idx] = btn.dataset.cat;
-      modal.querySelectorAll(`[data-item="${idx}"]`).forEach(b => {
-        b.style.background = b.dataset.cat === selections[idx] ? "#00C9A7" : "rgba(255,255,255,.07)";
-        b.style.color      = b.dataset.cat === selections[idx] ? "#080b14" : "#f0f2f5";
-      });
-    });
-  });
-
-  document.querySelector("#doneReview").addEventListener("click", () => {
-    uncertain.forEach((item, idx) => {
-      item.category   = selections[idx];
-      item.confidence = "high";
-      saveLearnedRule(item.name, selections[idx]);
-    });
-    document.body.removeChild(modal);
-    render();
-  });
-}
-
-// ─── Event binding ────────────────────────────────────────────────────────────
 function bindEvents() {
   document.querySelectorAll("[data-scan-pay]").forEach(button => button.onclick = showScanPay);
+  document.querySelectorAll("[data-pay-retry]").forEach(btn => btn.onclick=()=>showScanPay(state.transactions.find(tx=>tx.id===btn.dataset.payRetry)));
   for (const [selector,discard] of [["[data-pay-confirm]",false],["[data-pay-discard]",true]]) {
     document.querySelectorAll(selector).forEach(button => {
       button.onclick = () => {
@@ -1882,13 +1761,22 @@ function bindEvents() {
         if (!state.transactions.some(tx => tx.id === id && tx.upiPending)) return;
         if (!confirm(discard ? "Discard this pending entry?" : "Did your UPI app show that this payment succeeded?")) return;
         const next = discard ? state.transactions.filter(tx => tx.id !== id) :
-          state.transactions.map(tx => tx.id === id ? {...tx,upiPending:false} : tx);
+          state.transactions.map(tx => tx.id === id ? {...tx,upiPending:false,upiRequest:undefined} : tx);
         try { persistBrowserTransactions(next); render(); }
         catch (error) { alert(error.message); }
       };
     });
   }
-  document.querySelector("#subcategoryFilter")?.addEventListener("input",e=>{const q=e.target.value.trim().toLowerCase();document.querySelectorAll(".subcategory-row").forEach(row=>row.hidden=!row.dataset.search.includes(q));});
+  document.querySelectorAll("[data-period],[data-period-month],[data-jump]").forEach(button=>button.onclick=()=>{
+    const d=new Date((state.insightMonth||state.dashboardMonth)+"-01T12:00:00");
+    const step=Number(button.dataset.period);
+    if(step)d.setMonth(d.getMonth()+step);
+    if(button.dataset.periodMonth)state.chartEnd??=state.insightMonth||state.dashboardMonth;
+    state.insightMonth=button.dataset.periodMonth||button.dataset.jump||localDate(step?d:new Date()).slice(0,7);
+    if(!button.dataset.periodMonth)state.chartEnd=state.insightMonth;
+    render();
+    document.querySelector("#insights [data-period-month][aria-pressed=true]")?.focus({preventScroll:true});
+  });
   // Tab navigation
   document.querySelectorAll("[data-tab]").forEach(btn => {
     btn.addEventListener("click", () => navigate(btn.dataset.tab));
@@ -1915,59 +1803,24 @@ function bindEvents() {
     donutBtn.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") openSheet(); });
   }
 
-  // Textarea sync
-  const ta = document.querySelector("#receiptText");
-  if (ta) ta.addEventListener("input", e => { state.receiptText = e.target.value; state.parsed = null; persistImportDraft(); document.getElementById("parsedSlot").replaceChildren(); });
-
-  document.querySelector("#parseText")?.addEventListener("click", () => {
-    state.receiptText=document.querySelector("#receiptText").value;
-    state.parsed=parseReceipt(state.receiptText);persistImportDraft();render();
-    document.querySelector("#importStatus").textContent=state.parsed?"Review all extracted fields, including date, before saving.":"No receipt text. Add an expense manually in Orders.";
-  });
-
-  // Reset
-  document.querySelector("#resetText")?.addEventListener("click", () => {
-    state.receiptText = ""; state.parsed = null; persistImportDraft(); render();
-  });
-
-  // Load demo
   document.querySelector("#discardImportDraft")?.addEventListener("click", () => {
     if (!confirm("Discard your unfinished entry?")) return;
     state.receiptText = "";
-    state.parsed = null;
+    state.draft = null;
     persistImportDraft();
     render();
   });
 
-  document.querySelector("#loadSample")?.addEventListener("click", () => {
-    state.receiptText = SAMPLE_TEXT; state.parsed = null; persistImportDraft(); render();
-  });
-
-  document.querySelector("#imageInput")?.addEventListener("change",async e=>{
-    const file=e.target.files?.[0];if(!file)return;
-    const input=e.target;input.disabled=true;
-    state.parsed=null;
-    const report=message=>{const el=document.querySelector("#importStatus");if(el)el.textContent=message;};
-    try{
-      report("Reading receipt...");
-      const isPDF=file.type==="application/pdf"||/\.pdf$/i.test(file.name);
-      const result=isPDF?await extractPDFText(file,report):await extractImageText(file,report);
-      if(!result.trim())throw Error("No readable text found");
-      if (state.parsed) return;
-      state.receiptText=result;state.parsed=parseReceipt(result);persistImportDraft();render();report("Check every extracted field before saving.");
-    }catch(err){report("Unable to read file. Try a clear JPEG/PNG, a text PDF, or paste text. "+err.message);}
-    finally{input.disabled=false;}
-  });
-
   const startManualExpense=(kind)=>{
-    if (!state.parsed && !state.receiptText) {
-      state.parsed={id:uid(),merchant:kind==="lite"?"UPI Lite":"",date:localDate(),amount:0,category:"Other",items:[],source:"manual"};
-      if (kind==="credit") state.parsed.creditKind="Salary";
-      if (kind==="lite") state.parsed.liteTopUp=true;
+    if (!state.draft) {
+      state.draft={id:uid(),merchant:kind==="lite"?"UPI Lite":"",date:localDate(),amount:0,category:"Other",items:[],source:"manual"};
+      if (kind==="credit") state.draft.creditKind="Salary";
+      if (kind==="lite") state.draft.liteTopUp=true;
       persistImportDraft();
     }
     state.tab="import";render();
   };
+  document.querySelectorAll("[data-new]").forEach(btn=>btn.onclick=()=>startManualExpense(btn.dataset.new));
   document.getElementById("manualCredit")?.addEventListener("click",()=>startManualExpense("credit"));
   document.getElementById("manualLite")?.addEventListener("click",()=>startManualExpense("lite"));
   document.getElementById("manualOrder")?.addEventListener("click",startManualExpense);
@@ -1999,7 +1852,7 @@ function bindEvents() {
     row.addEventListener("click", () => {
       const id    = row.dataset.id;
       const panel = document.getElementById(`edit-${id}`);
-      if(panel){if(panel.hidden&&!panel.firstElementChild){const tx=state.transactions.find(t=>t.id===id);if(tx){panel.innerHTML=expenseEditor(tx,"edit");bindExpenseEditors();}}panel.hidden=!panel.hidden;}
+      if(panel && !state.transactions.find(t=>t.id===id)?.upiPending){if(panel.hidden&&!panel.firstElementChild){const tx=state.transactions.find(t=>t.id===id);if(tx){panel.innerHTML=expenseEditor(tx,"edit");bindExpenseEditors();}}panel.hidden=!panel.hidden;}
     });
   });
 

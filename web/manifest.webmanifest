@@ -1,7 +1,7 @@
 {
   "name": "MoneyLens",
   "short_name": "MoneyLens",
-  "description": "Itemized spending tracker for order receipts and screenshots.",
+  "description": "Personal spending, UPI payments and household planning.",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",
