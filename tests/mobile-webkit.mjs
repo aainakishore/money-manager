@@ -3,6 +3,8 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 import { webkit } from "playwright";
+import { prepareZXingModule, writeBarcode } from "zxing-wasm/writer";
+import { exampleQR } from "./fixtures/bharat-qr.mjs";
 const root=resolve("dist");
 const types={".html":"text/html",".js":"text/javascript",".css":"text/css",".json":"application/json",".webmanifest":"application/manifest+json",".png":"image/png"};
 const server=createServer(async(req,res)=>{
@@ -132,7 +134,8 @@ try{
         if(window.testTrack.readyState==="ended")clearInterval(timer);
         else canvas.getContext("2d").drawImage(image,0,0);
       },80);
-      Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value:async()=>stream});
+      window.testDevices=navigator.mediaDevices;
+      Object.defineProperty(window.testDevices,"getUserMedia",{value:async()=>stream});
     },svg);
     await page.locator("#dashboard [data-scan-pay]").click();
     await page.locator("[data-camera]").click();
@@ -169,6 +172,31 @@ try{
     await page.locator("[data-switch-pay]").click();
     assert.match(await page.locator("[data-handoff]").getAttribute("href"),/^upi:\/\/pay/);
     await page.locator("[data-finish]").click();
+    page.once("dialog",dialog=>dialog.accept());
+    await page.locator("[data-pay-discard]").click();
+    await page.locator('[data-tab="dashboard"]').click();
+  }
+  if(width===393){
+    // Generate a fictional merchant QR locally. Force the preview pass to
+    // miss so this exercises the bundled WebAssembly reader and real handoff.
+    const wasmBinary=await readFile(resolve("node_modules/zxing-wasm/dist/writer/zxing_writer.wasm"));
+    prepareZXingModule({overrides:{wasmBinary}});
+    const {image}=await writeBarcode(exampleQR("2789"),{format:"QRCode",scale:5});
+    await page.evaluate(()=>{window.testHandoffs=[];window.jsQR=()=>null;});
+    await page.click("#dashboard [data-scan-pay]");
+    await page.locator("[data-qr-camera]").setInputFiles({
+      name:"example.png",mimeType:"image/png",buffer:Buffer.from(await image.arrayBuffer())
+    });
+    await page.locator("[data-finish]").waitFor({timeout:6000});
+    const launches=await page.evaluate(()=>window.testHandoffs);
+    assert.equal(launches.length,1);
+    const intent=new URL(launches[0]);
+    assert.equal(intent.searchParams.get("tr"),"order-demo");
+    assert.equal(intent.searchParams.get("am"),"19.80");
+    assert.equal(intent.searchParams.get("pa"),"test-store@example");
+    assert.ok(await page.locator("[data-pay-amount]").evaluate(el=>el.readOnly));
+    assert.ok(!await page.evaluate(()=>JSON.stringify(localStorage).includes("000201010212")));
+    await page.click("[data-finish]");
     page.once("dialog",dialog=>dialog.accept());
     await page.locator("[data-pay-discard]").click();
     await page.locator('[data-tab="dashboard"]').click();

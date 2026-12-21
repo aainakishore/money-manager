@@ -7,12 +7,20 @@ const webDir = path.join(root, "web");
 const outputs = ["dist", "docs"];
 const qrModule = path.join(root, "node_modules", "jsqr");
 
+const zxing = path.join(root, "node_modules", "zxing-wasm");
+const readerFiles = [
+  ["dist/iife/reader/index.js", "zxing.js"],
+  ["dist/reader/zxing_reader.wasm", "zxing_reader.wasm"],
+  ["LICENSE", "zxing-LICENSE.txt"]
+];
+
 const cacheInputs = ["app.js", "bank.js", "tools.js", "market.js", "chapters.js", "course.js", "school.js", "styles.css", "school.css", "index.html", "manifest.webmanifest", "service-worker.js"];
 const hash = createHash("sha256");
 for (const file of cacheInputs) {
   hash.update(await readFile(path.join(webDir, file), "utf8"));
 }
 hash.update(await readFile(path.join(qrModule, "dist", "jsQR.js")));
+for (const [file] of readerFiles) hash.update(await readFile(path.join(zxing, file)));
 const cacheName = `money-lens-${hash.digest("hex").slice(0, 12)}`;
 
 for (const output of outputs) {
@@ -24,6 +32,8 @@ for (const output of outputs) {
   await mkdir(vendor, { recursive: true });
   await cp(path.join(qrModule, "dist", "jsQR.js"), path.join(vendor, "jsQR.js"));
   await cp(path.join(qrModule, "LICENSE"), path.join(vendor, "jsQR-LICENSE.txt"));
+
+  for (const [file,name] of readerFiles) await cp(path.join(zxing,file),path.join(vendor,name));
 
   // Stamp a deterministic cache key into the copied service worker to avoid manual bumps.
   const swPath = path.join(target, "service-worker.js");

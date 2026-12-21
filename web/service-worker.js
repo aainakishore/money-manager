@@ -1,6 +1,6 @@
 const CACHE_NAME = "__MONEYLENS_CACHE__";
 const ASSETS = [
-  "./index.html", "./vendor/jsQR.js", "./manifest.webmanifest",
+  "./index.html", "./vendor/jsQR.js", "./vendor/zxing.js", "./vendor/zxing_reader.wasm", "./manifest.webmanifest",
   "./icons/icon-192.png", "./icons/icon-512.png",
   ...["styles.css", "school.css", "chapters.js", "course.js", "school.js", "app.js", "bank.js", "market.js", "tools.js"]
     .map(name => `./${name}?v=${CACHE_NAME}`)

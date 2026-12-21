@@ -1160,9 +1160,69 @@ function pendingPaymentActions(tx) {
   </div>`;
 }
 
+// Bharat QR is an EMV merchant-presented payload, not a URI. Parse only
+// bounded, unambiguous templates. Never pass the other payment rails to UPI.
+function qrFields(text) {
+  const fields = new Map();
+  for (let i=0; i<text.length;) {
+    const header=text.slice(i,i+4);
+    if (!/^\d{4}$/.test(header)) return null;
+    const tag=header.slice(0,2), size=Number(header.slice(2));
+    i+=4;
+    if (!size || i+size>text.length || fields.has(tag)) return null;
+    fields.set(tag,text.slice(i,i+size));
+    i+=size;
+  }
+  return fields;
+}
+
+function bharatUPILink(raw) {
+  if (!/^000201[ -~]*6304[0-9a-f]{4}$/i.test(raw)) return null;
+  // EMV CRC-16/CCITT-FALSE covers the checksum field header, excluding its value.
+  let crc=0xffff;
+  for (const c of raw.slice(0,-4)) {
+    crc^=c.charCodeAt(0)<<8;
+    for(let bit=0;bit<8;bit++)crc=((crc<<1)^((crc&0x8000)?0x1021:0))&0xffff;
+  }
+  if (crc!==parseInt(raw.slice(-4),16)) return null;
+  const fields=qrFields(raw);
+  if (!fields || fields.get("63")!==raw.slice(-4) || fields.get("53")!=="356" ||
+      fields.get("58")!=="IN" || !["11","12"].includes(fields.get("01")) ||
+      ["55","56","57"].some(id=>fields.has(id))) return null;
+  const account=qrFields(fields.get("26")||"");
+  const name=fields.get("59")?.trim(), category=fields.get("52");
+  if (account?.get("00")!=="A000000524" || !account.has("01") || account.size!==2 ||
+      !name || !/^\d{4}$/.test(category)) return null;
+  const params=new URLSearchParams({pa:account.get("01"),pn:name,mc:category,cu:"INR"});
+  const amount=fields.get("54");
+  if (amount && (!/^\d+(?:\.\d{1,2})?$/.test(amount) || !parseRupees(amount))) return null;
+  if (amount) params.set("am",amount);
+  if (fields.has("27")) {
+    const reference=qrFields(fields.get("27"));
+    if (reference?.get("00")!=="A000000524" || !/^[A-Za-z0-9._-]{1,64}$/.test(reference.get("01")||"")) return null;
+    params.set("tr",reference.get("01"));
+    // This is optional merchant metadata. MoneyLens never visits the URL.
+    if (reference.has("02")) {
+      const url=reference.get("02");
+      if (!/^https:\/\/[!-~]+$/i.test(url)) return null;
+      try {
+        const parsed=new URL(url);
+        if (parsed.username || parsed.password) return null;
+      } catch { return null; }
+      params.set("url",url);
+    }
+  }
+  if (fields.get("01")==="12" && (!amount || !params.has("tr"))) return null;
+  return "upi://pay?"+params;
+}
+
 function parsePaymentQR(input) {
   const raw = input.trim();
   if (raw.length > 8192 || /[\r\n\t]/.test(raw)) return null;
+  if (raw.startsWith("000201")) {
+    const link=bharatUPILink(raw);
+    return link ? parsePaymentQR(link) : null;
+  }
   const isAddress = value => /^[a-z0-9._-]+@[a-z0-9._-]+$/i.test(value);
   if (isAddress(raw)) return {query:new URLSearchParams({pa:raw}), address:raw, name:raw, amount:null};
   let url;
@@ -1197,6 +1257,22 @@ function paymentHandoff(payment, amount, app) {
   if (!query.has("cu")) query.set("cu","INR");
   if (!query.get("tr")) query.set("tr",uid().replaceAll("-",""));
   return scheme + "?" + query.toString().replaceAll("+","%20");
+}
+
+// Load the second decoder only when the lightweight scan fails. Always use
+// the bundled reader and binary, including when running offline from Home Screen.
+let denseReader;
+function getDenseReader() {
+  if (!denseReader) denseReader=(async()=>{
+    if (!window.ZXingWASM) await loadScript("./vendor/zxing.js");
+    const response=await fetch("./vendor/zxing_reader.wasm",{mode:"same-origin"});
+    if (!response.ok) throw Error("QR reader unavailable");
+    const wasmBinary=new Uint8Array(await response.arrayBuffer());
+    const reader=window.ZXingWASM;
+    await reader.prepareZXingModule({overrides:{wasmBinary},fireImmediately:true});
+    return reader;
+  })().catch(error=>{denseReader=undefined;throw error;});
+  return denseReader;
 }
 
 function showScanPay(retry) {
@@ -1277,19 +1353,38 @@ function showScanPay(retry) {
   function stopCamera() {
     field("camera").disabled=false;
     scanRequest++;
-    clearInterval(timer);
+    clearTimeout(timer);
     stream?.getTracks().forEach(track => track.stop());
     stream = undefined;
     video.srcObject = null;
     video.hidden = true;
   }
-  function decode(source, width, height) {
-    const scale = Math.min(1, 720 / Math.max(width, height));
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
-    context.drawImage(source,0,0,canvas.width,canvas.height);
-    const pixels = context.getImageData(0,0,canvas.width,canvas.height);
-    return window.jsQR(pixels.data,pixels.width,pixels.height)?.data;
+  function pixels(source,width,height,limit,crop=false) {
+    const w=crop?Math.min(width,limit):width, h=crop?Math.min(height,limit):height;
+    const scale=Math.min(1,limit/Math.max(w,h));
+    canvas.width=Math.max(1,Math.round(w*scale));
+    canvas.height=Math.max(1,Math.round(h*scale));
+    context.drawImage(source,(width-w)/2,(height-h)/2,w,h,0,0,canvas.width,canvas.height);
+    return context.getImageData(0,0,canvas.width,canvas.height);
+  }
+  function active(request) {
+    return request===scanRequest && dialog.open && !field("capture").hidden && !document.hidden;
+  }
+  async function decode(source,width,height,request) {
+    const small=pixels(source,width,height,720);
+    const fast=window.jsQR(small.data,small.width,small.height);
+    if (fast?.data) return fast.data;
+    const reader=await getDenseReader();
+    if (!active(request)) return;
+    // A 720px preview may leave fewer than two pixels per QR module on a
+    // monitor. Retry at source resolution with a bounded canvas on iPhone.
+    const read=async frame=>{
+      const [code]=await reader.readBarcodes(frame,{formats:["QRCode"],tryHarder:true,maxNumberOfSymbols:1});
+      return code?.text;
+    };
+    const result=await read(pixels(source,width,height,1920));
+    if (result || !active(request) || Math.max(width,height)<=1920) return result;
+    return read(pixels(source,width,height,1536,true));
   }
   function updatePreview() {
     payment = parsePaymentQR(field("pay-input").value);
@@ -1301,11 +1396,14 @@ function showScanPay(retry) {
   }
   function acceptCode(code) {
     if (!code || field("capture").hidden) return false;
-    if (!parsePaymentQR(code)) {
-      status("This code doesn’t contain a supported UPI payment. Try the merchant’s UPI QR or enter their ID.");
+    const request=parsePaymentQR(code);
+    if (!request) {
+      status(code.startsWith("000201")
+        ? "Can’t verify this merchant QR for UPI. Try a new code or scan directly in your payment app."
+        : "This QR isn’t a supported UPI payment. Try the merchant’s UPI QR or enter their ID.");
       return false;
     }
-    field("pay-input").value = code;
+    field("pay-input").value = code.startsWith("000201") ? "upi://pay?"+request.query : code;
     updatePreview();
     stopCamera();
     field("capture").hidden = true;
@@ -1326,7 +1424,7 @@ function showScanPay(retry) {
     const request = scanRequest;
     status("Opening camera…");
     try {
-      const camera = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+      const camera = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}},audio:false});
       if (request !== scanRequest || !dialog.open || document.hidden) { camera.getTracks().forEach(track => track.stop()); return; }
       stream = camera;
       if (!window.jsQR) await loadScript("./vendor/jsQR.js");
@@ -1336,9 +1434,21 @@ function showScanPay(retry) {
       await video.play();
       if (request !== scanRequest) return;
       status("Point the camera at a UPI QR code.");
-      timer = setInterval(() => {
-        if (video.readyState >= 2) acceptCode(decode(video,video.videoWidth,video.videoHeight));
-      },220);
+      // Only one frame in flight. An old result cannot launch after closing,
+      // backgrounding or switching to a different scan.
+      async function scanFrame() {
+        if (!active(request)) return;
+        try {
+          if (video.readyState>=2) {
+            const code=await decode(video,video.videoWidth,video.videoHeight,request);
+            if (active(request) && code) acceptCode(code);
+          }
+        } catch {
+          if (active(request)) status("Move closer and centre the code. If needed, choose a QR photo.");
+        }
+        if (active(request)) timer=setTimeout(scanFrame,220);
+      }
+      scanFrame();
     } catch {
       if (request !== scanRequest) return;
       stopCamera();
@@ -1357,8 +1467,13 @@ function showScanPay(retry) {
       const image = new Image();
       image.src = imageURL;
       await image.decode();
-      if (dialog.open && photoRequest === scanRequest && !field("capture").hidden && !acceptCode(decode(image,image.naturalWidth,image.naturalHeight))) status("No valid UPI QR found in that photo.");
-    } catch { status("Could not read that photo. Try a clear QR image."); }
+      if (!active(photoRequest)) return;
+      status("Reading QR on this device…");
+      const code=await decode(image,image.naturalWidth,image.naturalHeight,photoRequest);
+      if (!active(photoRequest)) return;
+      if (code) acceptCode(code);
+      else status("No readable QR found. Try a closer photo with all four corners visible.");
+    } catch { if (active(photoRequest)) status("Could not read that photo. Try a clear QR image."); }
     finally { URL.revokeObjectURL(imageURL); }
   };
   function onHide() { if (document.hidden) stopCamera(); }

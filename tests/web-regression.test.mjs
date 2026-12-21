@@ -211,3 +211,29 @@ test("merchant suggestions respect exact preferences and leave unknown IDs unass
   assert.equal(run('merchantDefaults("Another","newexample@bank").merchant'),"Another");
  }finally{if(prior)storage.set(key,prior);else storage.delete(key);}
 });
+
+test("Bharat QR forwards only the UPI fields and preserves the order reference",async()=>{
+ const {exampleQR}=await import("./fixtures/bharat-qr.mjs");
+ const payment=ctx.parsePaymentQR(exampleQR("2789"));
+ assert.equal(payment.name,"Demo & Co");
+ assert.equal(payment.amount,19.8);
+ for(const app of ["upi","gpay"]){
+   const target=new URL(ctx.paymentHandoff(payment,19.8,app));
+   assert.deepEqual(Object.fromEntries(target.searchParams),{
+     pa:"test-store@example",pn:"Demo & Co",am:"19.80",mc:"5411",cu:"INR",tr:"order-demo",url:"https://example.org/receipt"
+   });
+   assert.equal(ctx.paymentHandoff(payment,20,app),null);
+ }
+ const open=ctx.parsePaymentQR(exampleQR("D34A",{"01":"11","27":null,"54":null}));
+ assert.equal(open.amount,null);
+ assert.equal(open.address,"test-store@example");
+});
+
+test("reject bad CRC, invalid currency, missing merchant reference, duplicate amounts, invalid VPA, fees and card-only codes",async()=>{
+ const {exampleQR}=await import("./fixtures/bharat-qr.mjs");
+ for(const [crc,overrides] of [
+   ["2789",{"54":"29.80"}],["98D4",{"53":"840"}],["50A1",{"27":null}],["54A1",{extra:"540210"}],
+   ["67D9",{"26":"0010A0000005240113wrong-address"}],["BEA1",{extra:"550202"}],["F5F3",{"54":"0.00"}],["9AD7",{"26":null}]
+ ]) assert.equal(ctx.parsePaymentQR(exampleQR(crc,overrides)),null);
+ assert.equal(ctx.qrFields("0002012608trunc"),null);
+});
