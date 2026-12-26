@@ -43,6 +43,9 @@
         found.push({index:m.index,date:dateOf(date),amount:value,merchant:merchant.trim(),kind,ref,count});
       }
     }
+    // A single paste can contain several alerts without line breaks.
+    match(/\bICICI Bank (?:Savings |Current )?Account X+\d+ is debited for Rs\.?\s*([\d,]+(?:\.\d{1,2})?) on (\d{1,2}-[a-z]{3}-(?:\d{4}|\d{2}))(?: at \d{2}:\d{2}:\d{2})? for payment to ([^;]{1,90}?) from UPI App\.?\s*UPI Ref\.?\s*No\.?\s*:\s*(\d+)\b/gi,
+      m=>[m[2],m[1],m[3],"UPI",m[4]]);
     match(/\bICICI Bank Acct X+\d+ debited for Rs\.? ([\d,]+(?:\.\d{1,2})?) on (\d{1,2}-[a-z]{3}-\d{2,4}); (.{1,90}?) credited\. UPI:\s*(\d+)/gi,
       m=>[m[2],m[1],m[3],"UPI",m[4]]);
     match(/\bRs\.? ([\d,]+(?:\.\d{1,2})?) (?:successfully )?debited from ICICI Bank (?:Savings Account )?X+\d+ on (\d{1,2}-[a-z]{3}-\d{2,4}) towards (.{1,90}?) (?:via UPI AutoPay mandate\s*\. RRN:|for UPI Mandate AutoPay Retrieval Ref No\.)\s*(\d+)/gi,
@@ -74,12 +77,18 @@
     return {rows,repeated:found.length-rows.length};
   }
   function review(rows,existing) {
-    const prior=new Set(existing.map(t=>t.bankFingerprint).filter(Boolean));
-    const ids=new Set(existing.map(t=>t.id?.toLowerCase()));
+    const prior=new Map(existing.filter(t=>t.bankFingerprint).map(t=>[t.bankFingerprint,t]));
+    const ids=new Map(existing.map(t=>[t.id?.toLowerCase(),t]));
     // Preserve distinct payments of the same value. Only match each manual entry once.
     const manual=existing.filter(t=>!t.bankFingerprint && !t.liteTopUp && !t.liteFundingID);
     return rows.map(row=>{
-      if(prior.has(row.bankFingerprint)||ids.has(row.id.toLowerCase()))return {row,known:true};
+      const exact=prior.get(row.bankFingerprint)||ids.get(row.id.toLowerCase());
+      if(exact){
+        if(row.items?.length && !exact.items?.length && !exact.split && !exact.creditKind && !exact.upiPending &&
+          !exact.liteTopUp && !exact.liteFundingID && !exact.liteSummaryCount && exact.date===row.date &&
+          Math.round(exact.amount*100)===Math.round(row.amount*100))return {row,attach:exact};
+        return {row,known:true};
+      }
       const index=manual.findIndex(t=>t.date===row.date && Math.round(t.amount*100)===Math.round(row.amount*100)
         && Boolean(t.creditKind)===Boolean(row.creditKind) && Boolean(t.liteSummaryCount)===Boolean(row.liteSummaryCount));
       return {row,possible:index<0?null:manual.splice(index,1)[0]};

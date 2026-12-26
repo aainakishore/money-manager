@@ -303,6 +303,12 @@ function validateBackup(data) {
      (t.bankFingerprint!=null&&!/^[a-f0-9]{64}$/.test(t.bankFingerprint))||!text(t.date)||!validMoney(t.amount)||!Array.isArray(t.items??[])||t.items?.some(i=>!validItem(i))||
      (t.receipt&&!Array.isArray(t.receipt.warnings??[]))||(t.upiRequest&&(!t.upiPending||!text(t.upiRequest)||!parsePaymentQR(t.upiRequest))))) invalid();
   validateLiteBalances(rows);
+  for(const t of rows)if(t.split){
+    const s=t.split;
+    if(!canRelabel(t)||!Array.isArray(s.people)||s.people.some(p=>!text(p?.name))||
+      !Array.isArray(s.lines)||s.lines.length!==(t.items||[]).length||s.lines.some(l=>!l||!Number.isInteger(l.owner)))invalid();
+    splitShares(t,s);
+  }
   const plan=read("household.v1");
   if(plan && (!Array.isArray(plan.people)||plan.people.length!==2||
       plan.people.some(p=>!text(p?.name)||!validMoney(p.income)||!["sleep","work","care","study"].every(k=>validMoney(p[k])))||
@@ -529,10 +535,10 @@ function productObservation(item){
  const quantity=Number(item.quantity??1);
  if(!Number.isFinite(quantity)||quantity<=0)return null;
  // Separate explicitly supplied pack size from pack count. Preserve brand/variant.
- const m=original.match(/\s*(\d+(?:\.\d+)?)\s*(kg|g|gm|grams?|ml|l|litres?|pcs?|pieces?|pack)\s*$/i);
+ const m=original.match(/\s*(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(kg|g|gm|grams?|ml|l|ltr|litres?|pcs?|pieces?|pack)\s*$/i);
  let name=original,unit="unspecified",size=quantity;
- if(m){let n=Number(m[1]);const u=m[2].toLowerCase();if(!n)return null;name=original.slice(0,m.index).trim();
-   if(/^(g|gm|grams?)$/.test(u)){unit="kg";n/=1000;}else if(u==="kg"){unit="kg";}else if(u==="ml"){unit="L";n/=1000;}else if(/^(l|litres?)$/.test(u)){unit="L";}else if(u==="pack"){unit="pack";}else{unit="pc";}
+ if(m){let n=Number(m[2])*Number(m[1]||1);const u=m[3].toLowerCase();if(!n)return null;name=original.slice(0,m.index).trim();
+   if(/^(g|gm|grams?)$/.test(u)){unit="kg";n/=1000;}else if(u==="kg"){unit="kg";}else if(u==="ml"){unit="L";n/=1000;}else if(/^(l|ltr|litres?)$/.test(u)){unit="L";}else if(u==="pack"){unit="pack";}else{unit="pc";}
    size=n*quantity;
  }
  name=String(item.productAlias||"").trim()||name;
@@ -540,6 +546,88 @@ function productObservation(item){
  if(!norm||!size)return null;
  // Missing pack size is kept distinct from measured observations.
  return {key:norm+"|"+unit,name,unit,price:Number(item.price)/size};
+}
+
+function unitQuote(item){
+  const observation=productObservation(item);
+  if(!observation || observation.unit==="unspecified")return null;
+  const {name,unit,price}=observation;
+  const group=String(item.productAlias||(/\bmakhana(?:s)?\b|\bfox nuts?\b/i.test(name)?"Makhana":/\bpaneer\b/i.test(name)?"Paneer":name)).trim();
+  const base=unit==="kg"?"g":unit==="L"?"ml":unit;
+  return {group,base,rate:price/(base==="g"||base==="ml"?1000:1)};
+}
+
+function rateText(rate,unit){
+  const price=rate.toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:rate<0.1?4:2});
+  return "₹"+price+" / "+unit;
+}
+
+function basketSummary(tx) {
+  if(!tx.items?.length)return "";
+  const r=tx.receipt, hasBill=validMoney(r?.subtotal)&&validMoney(r?.fees);
+  const value=hasBill?Math.round(r.subtotal*100)+Math.round(r.fees*100):tx.items.reduce((s,i)=>s+Math.round(i.price*100),0);
+  const delta=Math.round(tx.amount*100)-value;
+  return `<details class="basket"><summary>${tx.items.length} ${tx.items.length===1?"item":"items"}${delta?' · '+fmt(Math.abs(delta)/100)+(delta>0?' above ':' below ')+(hasBill?'invoices':'items'):''}</summary>
+    ${tx.items.map(i=>{
+      const quote=unitQuote(i);
+      return `<div class="basket-line"><span>${esc(i.name)}<small>${esc(i.quantity||1)} × ${fmt(i.price/(i.quantity||1))}${quote?" · "+rateText(quote.rate,quote.base):""}</small></span><b>${fmt(i.price)}</b></div>`;
+    }).join("")}
+    ${hasBill?`<div class="basket-line"><span>Invoice subtotal ${fmt(r.subtotal)}<small>Fees ${fmt(r.fees)}</small></span><b>${fmt(value/100)}</b></div>`:""}
+    ${(r?.warnings||[]).map(w=>'<p>'+esc(w)+'</p>').join("")}
+    <p>Payment counted once · ${fmt(tx.amount)}</p></details>`;
+}
+
+function priceGroups(rows){
+  const groups=new Map();
+  for(const tx of rows)for(const item of tx.items||[]){
+    const quote=unitQuote(item);
+    if(!quote)continue;
+    const key=quote.group.toLowerCase()+"|"+quote.base;
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push({...quote,name:item.name,merchant:tx.merchant,date:tx.date,amount:item.price,qty:item.quantity||1});
+  }
+  return [...groups.values()].map(group=>group.sort((a,b)=>a.rate-b.rate||String(b.date||"").localeCompare(String(a.date||""))))
+    .sort((a,b)=>b.length-a.length||a[0].group.localeCompare(b[0].group));
+}
+
+function priceLab(){
+  const groups=priceGroups(spendingRows());
+  if(!groups.length)return `<section class="card unit-lab"><h2>Compare pack prices</h2><p>Enter a size like “Rice 500 g” and the line total when adding an item. Use a shared comparison name to group different brands.</p></section>`;
+  return `<section class="card unit-lab">
+    <div class="flex-title"><h2>Best value by item</h2><span class="eyebrow">All months</span></div>
+    <div class="unit-tools"><input type="search" data-unit-search aria-label="Search purchases" placeholder="Search products">
+      <button class="secondary" data-hundred aria-pressed="false">Per 100 g / ml</button></div>
+    <div data-quotes></div><button class="pay-switch" data-show-more>Show all products</button>
+    <p>Based on item prices before bill-level fees and discounts. Use the same comparison name to group brands. We compare weight, volume and pieces separately.</p></section>`;
+}
+
+function bindPriceLab(){
+  const lab=document.querySelector(".unit-lab");
+  if(!lab?.querySelector("[data-quotes]"))return;
+  const groups=priceGroups(spendingRows()),search=lab.querySelector("[data-unit-search]"),toggle=lab.querySelector("[data-hundred]");
+  function update(){
+    const q=search.value.trim().toLowerCase();
+    const filtered=groups.filter(g=>g.some(t=>(t.name+" "+t.group+" "+t.merchant).toLowerCase().includes(q)));
+    const quotes=lab.querySelector("[data-quotes]"),more=lab.querySelector("[data-show-more]");
+    more.hidden=filtered.length<=4;
+    more.onclick=()=>{more.textContent=quotes.classList.toggle("expanded")?"Show fewer products":"Show all products";};
+    quotes.innerHTML=filtered.map((group,index)=>{
+      const best=group[0],high=group.at(-1),factor=toggle.getAttribute("aria-pressed")==="true"&&["g","ml"].includes(best.base)?100:1;
+      const rate=t=>rateText(t.rate*factor,(factor===100?"100 ":"")+t.base);
+      const savings=Math.round(100*(1-best.rate/high.rate));
+      return `<details class="unit-group" ${index===0?"open":""}>
+        <summary><span>${esc(best.group)} <small>${group.length} ${group.length===1?"line":"lines"}</small></span><b>${rate(best)}</b></summary>
+        ${savings?`<p class="best-note">Lowest unit price · ${savings}% below the highest recorded</p>`:""}
+        ${group.map(t=>`<div class="pack-row">
+          <div><strong>${esc(t.name)}</strong><b>${rate(t)}</b></div>
+          <div class="pack-scale"><i style="width:${100*t.rate/high.rate}%"></i></div>
+          <small>${esc(t.merchant)} · ${esc(t.date)} · ${esc(t.qty)} ${t.qty===1?"pack":"packs"} · ${fmt(t.amount)}</small>
+        </div>`).join("")}</details>`;
+    }).join("")||"<p>No matching product with a measured size.</p>";
+  }
+  search.oninput=update;
+  toggle.onclick=()=>{toggle.setAttribute("aria-pressed",String(toggle.getAttribute("aria-pressed")!=="true"));update();};
+  update();
 }
 
 function validateExpense(tx){
@@ -715,30 +803,32 @@ function findDuplicate(candidate) {
 }
 
 // ─── Analytics ────────────────────────────────────────────────────────────────
+function purchaseAllocations(tx){
+  const paid=Math.round(Number(tx.amount)*100);
+  if(!Number.isSafeInteger(paid)||paid<=0)return [];
+  const category=tx.category||"Other";
+  const items=(tx.items||[]).filter(i=>Number.isFinite(i.price)&&i.price>0);
+  const parts=items.map(i=>({category:i.category||category,subcategory:i.subcategory,cents:Math.round(i.price*100)}));
+  const sum=parts.reduce((n,i)=>n+i.cents,0);
+  if(sum>paid||!sum)return [{category,subcategory:tx.subcategory,cents:paid}];
+  const bill=tx.receipt;
+  if(paid>sum && validMoney(bill?.subtotal)&&validMoney(bill?.fees)){
+    const unexplained=Math.max(0,Math.min(paid-sum,paid-Math.round(bill.subtotal*100)-Math.round(bill.fees*100)));
+    if(unexplained)parts.push({category:"Other",subcategory:"Invoice difference",cents:unexplained});
+    if(paid-sum>unexplained)parts.push({category,subcategory:"Fees and rounding",cents:paid-sum-unexplained});
+  }else if(paid>sum)parts.push({category,subcategory:tx.subcategory,cents:paid-sum});
+  return parts;
+}
 function totalsByCategory(rows=spendingRows()){
  const totals=new Map();
  const add=(cat,n)=>totals.set(cat,(totals.get(cat)||0)+n);
- for(const tx of rows){
-   const paid=Math.round(Number(tx.amount)*100);if(!Number.isFinite(paid)||paid<0)continue;
-   const items=(tx.items||[]).filter(i=>Number(i.price)>0&&Number.isFinite(Number(i.price)));
-   const sum=items.reduce((n,i)=>n+Math.round(Number(i.price)*100),0);
-   if(sum>paid||!sum){add(tx.category||"Other",paid);continue;}
-   for(const i of items)add(i.category||tx.category||"Other",Math.round(Number(i.price)*100));
-   if(paid>sum)add(tx.category||"Other",paid-sum);
- }
+ for(const tx of rows)for(const part of purchaseAllocations(tx))add(part.category,part.cents);
  return [...totals].map(([id,value])=>{const meta=categoryMeta(id);return {id,name:meta.name,value:value/100,emoji:meta.emoji,color:meta.color};}).sort((a,b)=>b.value-a.value);
 }
 
 function totalsBySubcategory(transactions=spendingRows()){
  const totals=new Map(),add=(cat,sub,n)=>{const key=JSON.stringify([cat,sub||"Unspecified"]);totals.set(key,(totals.get(key)||0)+n);};
- for(const tx of transactions){
-  const paid=Math.round(Number(tx.amount)*100);if(!Number.isFinite(paid)||paid<0)continue;
-  const items=(tx.items||[]).filter(i=>Number(i.price)>0&&Number.isFinite(Number(i.price)));
-  const sum=items.reduce((n,i)=>n+Math.round(Number(i.price)*100),0);
-  if(sum>paid||!sum){add(tx.category||"Other",tx.subcategory,paid);continue;}
-  for(const i of items)add(i.category||tx.category||"Other",i.subcategory,Math.round(Number(i.price)*100));
-  if(paid>sum)add(tx.category||"Other",tx.subcategory,paid-sum);
- }
+ for(const tx of transactions)for(const part of purchaseAllocations(tx))add(part.category,part.subcategory,part.cents);
  return [...totals].map(([key,amount])=>{const [category,subcategory]=JSON.parse(key);return {category,subcategory,amount:amount/100};}).sort((a,b)=>b.amount-a.amount);
 }
 function totalsByMerchant(rows=spendingRows()) {
@@ -778,7 +868,7 @@ function transactionRow(tx, showDelete = false) {
   const status=tx.creditKind || (tx.upiPending?"UPI · Awaiting confirmation":tx.liteTopUp?"UPI Lite top-up":
     tx.liteSummaryCount?"Lite total · "+tx.liteSummaryCount+" payments":tx.liteFundingID?"Paid from UPI Lite":"");
   const date=tx.date||"Date needs confirmation";
-  const detail=tx.liteTopUp?fmt(liteRemaining(tx))+" left":tx.items?.length?tx.items.length+" items":tx.bankChannel;
+  const detail=tx.liteTopUp?fmt(liteRemaining(tx))+" left":!showDelete&&tx.items?.length?tx.items.length+" items":tx.bankChannel;
   const icon=tx.creditKind?"↙":tx.liteSummaryCount?"◷":review?"?":meta.emoji;
   const color=tx.creditKind?"#74dfbc":review?"#ffbf75":meta.color;
   const chip=showDelete&&canRelabel(tx)?
@@ -1691,7 +1781,8 @@ function showBankImport() {
   const dialog=document.createElement("dialog");
   dialog.className="bank-sheet";
   dialog.innerHTML='<div class="flex-title"><h2>Import bank alerts</h2><button class="secondary" data-close>Close</button></div>'+
-    '<p>Choose ICICI Bank alerts or an encrypted MoneyLens transfer. Only selected transactions are saved in this browser. No upload.</p>'+
+    '<details class="sms-paste"><summary>Paste bank messages</summary><textarea aria-label="Bank messages" autocomplete="off" spellcheck="false" placeholder="Paste one or more ICICI Bank alerts"></textarea><button type="button" class="primary" data-read>Review messages</button></details>'+
+    '<p>ICICI alerts or encrypted transfers stay on this device. Text messages contain payments only. Add products to the saved payment in History.</p>'+
     '<label class="secondary file-button">Choose .rtf or .txt file<input type="file" accept=".txt,.rtf,text/plain,text/rtf,application/rtf"></label>'+
     '<form hidden class="unlock-transfer"><label>Transfer passphrase<input type="password" autocomplete="off" required></label><button class="secondary">Unlock</button></form>'+
     '<p role="status"></p><div class="bank-list"></div><button class="primary" data-add hidden></button>';
@@ -1702,34 +1793,51 @@ function showBankImport() {
   dialog.onclose=()=>dialog.remove();
   dialog.showModal();
   const unlock=dialog.querySelector("form"), password=unlock.querySelector("input");
+  const paste=dialog.querySelector(".sms-paste"), sms=paste.querySelector("textarea"), read=paste.querySelector("button");
   let encrypted;
-  unlock.onsubmit=async event=>{
-    event.preventDefault();
-    if(!encrypted||input.disabled)return;
+  function startReading(){
     input.disabled=true;
-    info.textContent="Unlocking on device…";
-    try{
-      const bytes=Uint8Array.from(atob(encrypted),c=>c.charCodeAt(0));
-      const {data}=await openBackup(bytes,password.value);
-      const rows=JSON.parse(data.transactions);
-      if(!Array.isArray(rows)||rows.some(t=>!t.bankFingerprint||t.source!=="paymentNotification"||t.liteFundingID||t.liteTopUp||t.upiPending||t.items?.length))throw Error();
-      if(!dialog.open)return;
-      preview({rows,repeated:0});
-      unlock.hidden=true;
-      encrypted=null;
-    }catch{info.textContent="Check your passphrase and transfer file. Nothing was added.";}
-    finally{password.value="";input.disabled=false;}
-  };
-  input.onchange=async()=>{
-    const file=input.files[0];
-    if(!file)return;
-    input.disabled=true;
+    read.disabled=true;
     add.hidden=true;
     list.replaceChildren();
     unlock.hidden=true;
     encrypted=null;
     password.value="";
     info.textContent="Reading on device…";
+  }
+  read.onclick=async()=>{
+    startReading();
+    try{
+      const result=await MoneyLensBank.read(sms.value);
+      preview(result);
+      paste.open=false;
+      sms.value="";
+    }catch(error){info.textContent=error.message;}
+    finally{input.disabled=false;read.disabled=false;}
+  };
+  unlock.onsubmit=async event=>{
+    event.preventDefault();
+    if(!encrypted||input.disabled)return;
+    input.disabled=read.disabled=true;
+    info.textContent="Unlocking on device…";
+    try{
+      const bytes=Uint8Array.from(atob(encrypted),c=>c.charCodeAt(0));
+      const {data}=await openBackup(bytes,password.value);
+      const rows=JSON.parse(data.transactions);
+      if(!Array.isArray(rows)||rows.some(t=>!t.bankFingerprint||t.source!=="paymentNotification"||t.liteFundingID||t.liteTopUp||t.upiPending||!Array.isArray(t.items)||t.items.some(i=>!syncUUID(i.id)||!validMoney(i.price)||i.price<=0||!(i.quantity>0)||typeof i.category!=="string")))throw Error();
+      if(!dialog.open)return;
+      preview({rows,repeated:0});
+      unlock.hidden=true;
+      encrypted=null;
+    }catch{info.textContent="Check your passphrase and transfer file. Nothing was added.";}
+    finally{password.value="";input.disabled=read.disabled=false;}
+  };
+  input.onchange=async()=>{
+    const file=input.files[0];
+    if(!file)return;
+    startReading();
+    paste.open=false;
+    sms.value="";
     try {
       if(file.size>2_000_000)throw Error("Choose a file under 2 MB.");
       const text=await file.text();
@@ -1741,7 +1849,7 @@ function showBankImport() {
       }
       preview(await MoneyLensBank.read(text));
     } catch(error){info.textContent=error.message;}
-    finally{input.disabled=false;input.value="";}
+    finally{input.disabled=read.disabled=false;input.value="";}
   };
   function preview({rows,repeated}){
       if(!dialog.open)return;
@@ -1757,18 +1865,23 @@ function showBankImport() {
         (review.length&&lite.length?" Lite totals count toward spending only. Linked purchases reduce the daily total.":"");
       if(!review.length)return;
       review.sort((a,b)=>Number(!!b.possible)-Number(!!a.possible)||b.row.date.localeCompare(a.row.date));
-      list.innerHTML=review.map(({row,possible})=>{
-        Object.assign(row,row.creditKind||row.liteSummaryCount?{category:"Other"}:merchantDefaults(row.merchant));
+      list.innerHTML=review.map(({row,possible,attach},index)=>{
+        if(!row.items.length)Object.assign(row,row.creditKind||row.liteSummaryCount?{category:"Other"}:merchantDefaults(row.merchant));
         const line=row.creditKind||(row.liteSummaryCount?"Lite · "+row.liteSummaryCount+" payments":row.category==="Other"?"Uncategorised":row.subcategory||categoryMeta(row.category).name);
-        return '<label><input type="checkbox" '+(possible?"":"checked")+'><span>'+esc(row.merchant)+'<small>'+esc(row.date+" · "+line)+'</small>'+
-          (possible?'<small class="bank-match">In History · '+esc(possible.merchant)+'</small>':"")+
-          '</span><strong class="'+(row.creditKind?"inflow":"")+'">'+(row.creditKind?"+":row.liteSummaryCount?"":"−")+fmt(row.amount)+'</strong></label>';
+        const mergeable=possible && row.items.length && !possible.items?.length && canRelabel(possible) && !possible.split;
+        return `<div class="import-entry"><label><input type="checkbox" ${possible?"":"checked"}>
+          <span>${esc(row.merchant)}<small>${esc(row.date+" · "+line)}</small>
+          ${attach?'<small class="inflow">Add items to existing debit</small>':""}
+          ${possible?'<small class="bank-match">In History · '+esc(possible.merchant)+'</small>':""}
+          </span><strong class="${row.creditKind?"inflow":""}">${row.creditKind?"+":row.liteSummaryCount?"":"−"}${fmt(row.amount)}</strong></label>
+          ${mergeable?'<select data-merge="'+index+'" aria-label="How to handle possible match"><option value="link">Attach items to matching payment</option><option value="new">Separate purchase</option></select>':""}
+          ${basketSummary(row)}</div>`;
       }).join("");
       const checks=[...list.querySelectorAll("input")];
-      const selection=()=>review.filter((_,i)=>checks[i].checked).map(m=>m.row);
+      const selection=()=>review.filter((_,i)=>checks[i].checked);
       list.onchange=()=>{
         const n=selection().length;
-        add.textContent="Add selected ("+n+")";
+        add.textContent="Save selected ("+n+")";
         add.disabled=!n;
       };
       list.onchange();
@@ -1776,16 +1889,196 @@ function showBankImport() {
       add.onclick=()=>{
         const chosen=selection();
         if(!chosen.length)return;
-        if(original!==state.transactions){info.textContent="History changed. Choose the file again to review matches.";return;}
-        try { persistBrowserTransactions([...chosen,...original]); }
+        if(original!==state.transactions){info.textContent="History changed. Review again.";return;}
+        const changes=new Map(),fresh=[];
+        for(const entry of chosen){
+          const {row,attach,possible}=entry;
+          const decision=list.querySelector('[data-merge="'+review.indexOf(entry)+'"]');
+          const target=attach||(decision?.value==="link"&&possible);
+          if(target){
+            changes.set(target.id,{...target,bankFingerprint:row.bankFingerprint,bankChannel:row.bankChannel,
+              items:row.items,receipt:row.receipt,category:target.categoryConfirmed?target.category:row.category});
+          }else fresh.push(row);
+        }
+        try { persistBrowserTransactions([...fresh,...original.map(t=>changes.get(t.id)||t)]); }
         catch(error){info.textContent=error.message;return;}
         dialog.close();
         state.tab="orders";
         render();
         window.scrollTo(0,0);
-        document.querySelector("#orders .page-subtitle").textContent=chosen.length+" added on this device. Tap a category to edit it.";
+        document.querySelector("#orders .page-subtitle").textContent=fresh.length+" added · "+changes.size+" updated. Tap a category to edit it.";
       };
   }
+}
+
+// Allocate integer paise by largest remainder, with stable tie breaking.
+function apportion(total,weights){
+  const sum=weights.reduce((s,v)=>s+v,0);
+  if(!Number.isSafeInteger(total)||total<0||!Number.isFinite(sum)||sum<=0||weights.some(w=>w<0))throw Error("Check the amounts to split.");
+  const parts=weights.map((w,i)=>{const exact=total*w/sum;return {i,value:Math.floor(exact),fraction:exact%1};});
+  const left=total-parts.reduce((s,v)=>s+v.value,0);
+  [...parts].sort((a,b)=>b.fraction-a.fraction).slice(0,left).forEach(v=>v.value++);
+  return parts.map(v=>v.value);
+}
+
+function splitShares(tx,plan){
+  const n=plan.people.length, paid=Math.round(tx.amount*100);
+  if(n<2||n>8||!Number.isSafeInteger(paid)||paid<=0)throw Error("Check the bill and participants.");
+  if(plan.mode==="equal")return apportion(paid,Array(n).fill(1));
+  if(plan.mode==="percent"){
+    const percentages=plan.people.map(p=>validMoney(p.percent)?Math.round(p.percent*100):NaN);
+    if(percentages.some(x=>!Number.isInteger(x)||x<0)||percentages.reduce((a,b)=>a+b,0)!==10000)throw Error("Percentages must add up to 100%.");
+    return apportion(paid,percentages);
+  }
+  if(plan.mode!=="items"||!tx.items?.length||plan.lines.length!==tx.items.length)throw Error("Add the items to this purchase first.");
+  const prices=plan.lines.map(line=>Math.round(line.price*100));
+  if(prices.some(v=>!Number.isSafeInteger(v)||v<=0))throw Error("Enter each item's original line price.");
+  const fixed=plan.lines.reduce((s,line,i)=>s+(line.full?prices[i]:0),0);
+  if(fixed>paid)throw Error("Full-price items exceed the bill.");
+  const pool=prices.map((price,i)=>plan.lines[i].full?0:price);
+  if(!pool.some(Boolean)&&fixed!==paid)throw Error("Choose at least one item to share the difference.");
+  const allocated=pool.some(Boolean)?apportion(paid-fixed,pool):pool;
+  const totals=Array(n).fill(0);
+  plan.lines.forEach((line,i)=>{
+    if(!Number.isInteger(line.owner)||line.owner< -1||line.owner>=n)throw Error("Choose an owner for each item.");
+    const cents=line.full?prices[i]:allocated[i];
+    if(line.owner===-1)totals.forEach((_,j)=>totals[j]+=cents/n);
+    else totals[line.owner]+=cents;
+  });
+  return apportion(paid,totals);
+}
+
+function splitBalance(tx){
+  const shares=splitShares(tx,tx.split);
+  const due=shares.reduce((total,v,i)=>total+(i&&!tx.split.people[i].settled?v:0),0);
+  return {mine:shares[0]/100,due:due/100,shares};
+}
+
+function purchaseTools(tx){
+  if(!canRelabel(tx))return "";
+  const balance=tx.split?splitBalance(tx):null;
+  return `<div class="purchase-tools">${basketSummary(tx)}
+    <button class="split-button" data-split="${esc(tx.id)}"><span aria-hidden="true">◫</span> ${balance?balance.due?fmt(balance.due)+" owed to you":"Settled":"Split bill"}</button>
+  </div>`;
+}
+
+function splitOverview(){
+  const bills=state.transactions.filter(t=>t.split&&canRelabel(t));
+  if(!bills.length)return "";
+  let outstanding=0;
+  const entries=bills.map(tx=>{
+    const {mine,due,shares}=splitBalance(tx);
+    outstanding+=Math.round(due*100);
+    const owed=tx.split.people.slice(1).map((p,i)=>esc(p.name)+" · "+(p.settled?"settled":fmt(shares[i+1]/100))).join(" / ");
+    return `<button data-split="${esc(tx.id)}"><span>${esc(tx.merchant)} · ${esc(tx.date)}<small>${owed}</small></span><b>You · ${fmt(mine)}</b></button>`;
+  }).join("");
+  return `<details class="card splits-overview"><summary>Shared bills · ${bills.length} <b>${fmt(outstanding/100)} outstanding</b></summary>
+    <p>All months · Open a bill to mark repayments. Spending still shows the full amount you paid.</p>${entries}</details>`;
+}
+
+function showSplit(tx){
+  if(!tx||!canRelabel(tx))return;
+  const colors=["#91e0c0","#baa6ff","#ffb588","#86cfff","#ff91b5","#ede08a","#8ee3eb","#e5b7fc"];
+  const plan=tx.split?JSON.parse(JSON.stringify(tx.split)):{
+    mode:tx.items?.length?"items":"equal",
+    people:[{name:"You",percent:50},{name:"Friend",percent:50}],
+    lines:(tx.items||[]).map(i=>({price:i.price,owner:0,full:false}))
+  };
+  const dialog=document.createElement("dialog");
+  dialog.className="split-sheet";
+  document.body.append(dialog);
+  dialog.onclose=()=>dialog.remove();
+  const q=s=>dialog.querySelector(s);
+  const personName=i=>plan.people[i].name.trim()||(i?"Friend "+i:"You");
+  function save(value){
+    try{
+      if(!state.transactions.includes(tx))throw Error("Reopen this bill to load the latest changes.");
+      persistBrowserTransactions(state.transactions.map(t=>t===tx?{...t,split:value}:t));
+      dialog.close();
+      render();
+    }catch(error){q("[role=status]").textContent=error.message;}
+  }
+  function draw(){
+    const byItem=plan.mode==="items";
+    dialog.innerHTML=`<header><div><small>${esc(tx.merchant)} · You paid ${fmt(tx.amount)}</small><h2>Split bill</h2></div><button class="secondary" data-close>Close</button></header>
+      <div class="split-modes">${[["equal","Equal"],["percent","Percentage"],["items","By item"]].map(([id,name])=>`<button data-mode="${id}" aria-pressed="${plan.mode===id}">${name}</button>`).join("")}</div>
+      <div class="share-summary" aria-live="polite"></div>
+      <div class="split-members">${plan.people.map((person,i)=>`<div style="--who:${colors[i]}">
+        <i></i><input data-person="${i}" aria-label="Person ${i+1}" maxlength="40" value="${esc(person.name)}" ${i?"":"readonly"}>
+        ${plan.mode==="percent"?`<label><input aria-label="Share ${i+1}" inputmode="decimal" data-pct="${i}" value="${esc(person.percent)}"> %</label>`:""}
+        ${i&&plan.people.length>2?`<button class="remove-person" aria-label="Remove person ${i+1}" data-minus="${i}">×</button>`:""}</div>`).join("")}
+      ${plan.people.length<8?'<button class="pay-switch" data-plus>＋ Add person</button>':""}</div>
+      ${byItem?`<h3>Who gets each item?</h3><p>For a buy-one-get-one offer, enter both original prices. Tick “Full price” for items outside the offer. The remaining bill is divided in proportion to the original prices.</p>
+        ${plan.lines.length?"":'<p>Edit the expense in History to add items, or choose Percentage above.</p>'}
+        ${plan.lines.map((line,i)=>`<section class="split-item"><strong>${esc(tx.items[i].name)}</strong>
+          <div><label>Original total ₹<input data-weight="${i}" inputmode="decimal" value="${esc(line.price)}"></label>
+          <label>Belongs to<select data-owner="${i}"><option value="-1">Everyone</option>${plan.people.map((p,j)=>`<option value="${j}" ${line.owner===j?"selected":""}>${esc(personName(j))}</option>`).join("")}</select></label></div>
+          <label class="paid-check"><input type="checkbox" data-full="${i}" ${line.full?"checked":""}> Full price</label></section>`).join("")}`:""}
+      <p role="status"></p><div class="split-due"></div>
+      <p>Track repayments here. Marking a share paid doesn’t add another transaction.</p>
+      <button class="primary" data-save-split>Save split</button>
+      ${tx.split?'<button class="pay-switch" data-clear>Remove split</button>':""}`;
+    update();
+  }
+  function update(){
+    const feedback=q("[role=status]"),summary=q(".share-summary"),due=q(".split-due"),saveBtn=q("[data-save-split]");
+    try{
+      const shares=splitShares(tx,plan),total=shares.reduce((a,b)=>a+b,0);
+      let from=0;
+      const ring=shares.map((v,i)=>{const a=from;from+=v*100/total;return colors[i]+" "+a+"% "+from+"%";}).join(",");
+      summary.innerHTML=`<div class="share-ring" style="background:conic-gradient(${ring})"><b>${plan.people.length} people</b></div><div><small>Your share</small><strong>${fmt(shares[0]/100)}</strong><small>Others · ${fmt((total-shares[0])/100)}</small></div>`;
+      if(plan.mode==="items"){
+        const difference=plan.lines.reduce((s,l)=>s+Math.round(l.price*100),0)-total;
+        if(difference)summary.innerHTML+=`<small>${fmt(Math.abs(difference)/100)} ${difference>0?"discount":"extra cost"} shared across eligible items</small>`;
+      }
+      due.innerHTML=shares.map((amount,i)=>`<div><span><i style="--who:${colors[i]}"></i>${esc(personName(i))}</span><b>${fmt(amount/100)}</b>
+        ${i&&amount?`<label class="paid-check"><input type="checkbox" data-paid="${i}" ${plan.people[i].settled?"checked":""}> Repaid</label>`:""}</div>`).join("");
+      const names=plan.people.map(p=>p.name.trim().toLowerCase());
+      if(names.includes("")||new Set(names).size!==names.length)throw Error("Give each person a distinct name.");
+      feedback.textContent="";
+      saveBtn.disabled=false;
+    }catch(error){summary.textContent=due.textContent="";feedback.textContent=error.message;saveBtn.disabled=true;}
+  }
+  function resetPaid(){for(const p of plan.people)p.settled=false;}
+  dialog.oninput=e=>{
+    const {dataset:d,value,checked}=e.target;
+    if(d.paid!=null){plan.people[d.paid].settled=checked;return;}
+    if(d.person!=null){
+      plan.people[d.person].name=value;
+      dialog.querySelectorAll("[data-owner]").forEach(select=>select.options[Number(d.person)+1].text=personName(Number(d.person)));
+    }
+    if(d.pct!=null)plan.people[d.pct].percent=parseRupees(value);
+    if(d.weight!=null)plan.lines[d.weight].price=parseRupees(value);
+    if(d.owner!=null)plan.lines[d.owner].owner=Number(value);
+    if(d.full!=null)plan.lines[d.full].full=checked;
+    resetPaid();
+    update();
+  };
+  dialog.onclick=e=>{
+    const button=e.target.closest("button");
+    if(!button)return;
+    const d=button.dataset;
+    if("close" in d)return dialog.close();
+    if("clear" in d){if(confirm("Remove this split and its repayment marks?"))save(undefined);return;}
+    if("saveSplit" in d){if(!button.disabled)save(plan);return;}
+    if(d.mode){
+      if(d.mode===plan.mode)return;
+      plan.mode=d.mode;
+    }else{
+      if("plus" in d)plan.people.push({name:"Friend "+plan.people.length,percent:0});
+      if(d.minus!=null){
+        const index=Number(d.minus);
+        plan.people.splice(index,1);
+        for(const line of plan.lines)line.owner=line.owner===index?-1:line.owner>index?line.owner-1:line.owner;
+      }
+      const weights=apportion(10000,plan.people.map(()=>1));
+      plan.people.forEach((p,i)=>p.percent=weights[i]/100);
+    }
+    resetPaid();
+    draw();
+  };
+  draw();
+  dialog.showModal();
 }
 
 function orders(){
@@ -1799,8 +2092,9 @@ function orders(){
  '<button class="secondary filter-clear" id="clearOrderFilters">Clear filters</button></div></details></section>'+
  '<section class="order-summary" id="orderSummary" role="status"><div><span class="summary-label">History</span><strong id="orderCount">0 expenses</strong></div><div class="summary-total"><span class="summary-label">Debits</span><strong id="orderTotal">'+fmt(0)+'</strong></div><div class="summary-total"><span class="summary-label">Credits</span><strong id="creditTotal"></strong></div></section>'+
  (state.transactions.some(needsCategory)?'<button class="review-filter" aria-pressed="false" id="reviewOnly">Review categories · '+state.transactions.filter(needsCategory).length+'</button>':"")+
+ splitOverview()+
  '<section class="card order-results" id="orderResults">'+
- [...state.transactions].sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(tx=>'<div class="order-entry" data-tx-id="'+esc(tx.id)+'">'+transactionRow(tx,true)+pendingPaymentActions(tx)+'<div id="edit-'+esc(tx.id)+'" hidden></div></div>').join("")+
+ [...state.transactions].sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(tx=>'<div class="order-entry" data-tx-id="'+esc(tx.id)+'">'+transactionRow(tx,true)+purchaseTools(tx)+pendingPaymentActions(tx)+'<div id="edit-'+esc(tx.id)+'" hidden></div></div>').join("")+
  '<div id="noOrderResults" class="expense-empty" hidden><span class="empty-symbol" aria-hidden="true">＋</span><h2 id="emptyTitle">No transactions yet</h2><p id="emptyDescription">Record a purchase, salary or refund to get started.</p><button class="secondary" id="emptyAddExpense">Add first expense</button></div></section>';
 }
 function filterOrders(){
@@ -1908,7 +2202,7 @@ function receiptEvidence(tx){
 function expenseEditor(tx,mode){
  if(tx.creditKind) return creditEditor(tx,mode);
  if(tx.liteTopUp) return liteTopUpEditor(tx,mode);
- return '<form class="expense-editor" data-expense-mode="'+mode+'" data-expense-id="'+esc(tx.id)+'"><div class="expense-fields"><label>Merchant<input required data-merchant value="'+esc(/^unknown$/i.test(tx.merchant||"")?"":tx.merchant)+'" placeholder="Confirm merchant"></label><label>Purchase date<input required type="date" data-date value="'+esc(/^\d{4}-\d{2}-\d{2}$/.test(tx.date||"")?tx.date:"")+'"></label><label>Amount paid ₹<input required data-amount inputmode="decimal" value="'+esc(tx.draftAmount ?? (tx.amount||""))+'"></label>'+categoryFields(tx.category,tx.subcategory)+liteFundingField(tx)+'</div>'+receiptEvidence(tx)+'<p class="eyebrow">Enter pack size in product name (e.g. 500 g); quantity is pack count; price is the entire line total.</p><div data-items>'+ (tx.items||[]).map(itemEditor).join("")+'</div><button type="button" data-add-item class="secondary">+ Add item</button><p data-reconcile role="status" class="eyebrow"></p><button type="submit" class="primary">Save expense</button></form>';
+ return '<form class="expense-editor" data-expense-mode="'+mode+'" data-expense-id="'+esc(tx.id)+'"><div class="expense-fields"><label>Merchant<input required data-merchant value="'+esc(/^unknown$/i.test(tx.merchant||"")?"":tx.merchant)+'" placeholder="Confirm merchant"></label><label>Purchase date<input required type="date" data-date value="'+esc(/^\d{4}-\d{2}-\d{2}$/.test(tx.date||"")?tx.date:"")+'"></label><label>Amount paid ₹<input required data-amount inputmode="decimal" value="'+esc(tx.draftAmount ?? (tx.amount||""))+'"></label>'+categoryFields(tx.category,tx.subcategory)+liteFundingField(tx)+'</div>'+receiptEvidence(tx)+'<p class="eyebrow">Include the size in the name (e.g. 500 g). Enter the number of packs and their combined price. For a shared offer, use original item prices and enter what you paid above.</p><div data-items>'+ (tx.items||[]).map(itemEditor).join("")+'</div><button type="button" data-add-item class="secondary">+ Add item</button><div data-repeat></div><p data-reconcile role="status" class="eyebrow"></p><button type="submit" class="primary">Save expense</button><button type="submit" data-and-split class="secondary">Save &amp; split bill</button></form>';
 }
 
 function readExpenseForm(form,original){
@@ -1919,7 +2213,7 @@ function readExpenseForm(form,original){
  return {...original,...details,liteFundingID:form.querySelector("[data-lite-funding]")?.value || null,category:val("[data-category]"),subcategory:val("[data-subcategory]")||null,items:[...form.querySelectorAll(".expense-item")].map(row=>({id:row.dataset.itemId||uid(),name:row.querySelector("[data-item-name]").value.trim(),quantity:Number(row.querySelector("[data-item-qty]").value),price:Number(row.querySelector("[data-item-price]").value),category:row.querySelector("[data-item-cat]").value,subcategory:row.querySelector("[data-item-sub]").value||null,productAlias:row.querySelector("[data-product-alias]").value.trim()||null,confidence:"high"})),createdAt:original.createdAt||new Date().toISOString()};
 }
 
-function commitExpense(form){
+function commitExpense(form,andSplit=false){
  const editing=form.dataset.expenseMode==="edit";
  const original=editing?state.transactions.find(t=>t.id===form.dataset.expenseId):state.draft;
  if(!original)return;
@@ -1938,7 +2232,12 @@ function commitExpense(form){
  const error=validateExpense(tx);
  if(error){alert(error);return;}
  const sum=tx.items.reduce((n,i)=>n+Math.round(i.price*100),0),paid=Math.round(tx.amount*100);
- if(sum>0&&sum!==paid&&!confirm("Item totals differ from amount paid by "+fmt(Math.abs(sum-paid)/100)+". This may be fees or discounts. Save anyway?"))return;
+ if(!andSplit&&sum>0&&sum!==paid&&!confirm("Item totals differ from amount paid by "+fmt(Math.abs(sum-paid)/100)+". This may be fees or discounts. Save anyway?"))return;
+ if(tx.split && (original.amount!==tx.amount || JSON.stringify((original.items||[]).map(i=>[i.id,i.name,i.price,i.quantity]))!==JSON.stringify(tx.items.map(i=>[i.id,i.name,i.price,i.quantity])))){
+   if(!confirm("This changes a shared bill. Clear the previous split and review new shares?"))return;
+   delete tx.split;
+   andSplit=true;
+ }
  const dupe=!editing&&findDuplicate(tx);
  if(dupe&&!confirm("Possible duplicate: "+dupe.merchant+" "+fmt(dupe.amount)+". Keep both?"))return;
  const next=editing?state.transactions.map(t=>t.id===tx.id?tx:t):[tx,...state.transactions];
@@ -1947,6 +2246,7 @@ function commitExpense(form){
  state.transactions=next;
  if(!editing){state.draft=null;state.receiptText="";persistImportDraft();}
  state.tab="orders";render();
+ if(andSplit)showSplit(tx);
 }
 
 function bindExpenseEditors(){
@@ -1978,11 +2278,42 @@ function bindExpenseEditors(){
      });
    }
    const reconcile=()=>{const tx=readExpenseForm(form,{}),sum=tx.items.reduce((n,i)=>n+Math.round(i.price*100),0),delta=Math.round(tx.amount*100)-sum;form.querySelector("[data-reconcile]").textContent=tx.items.length?"Items "+fmt(sum/100)+" · Difference "+fmt(delta/100):"No item details: expense counts toward spending, not product history.";};
+   const repeat=form.querySelector("[data-repeat]");
+   const previous=new Map();
+   for(const tx of spendingRows())for(const item of tx.items||[]){
+     if(item.name&&!previous.has(item.name))previous.set(item.name,item);
+   }
+   if(previous.size){
+     repeat.innerHTML='<details><summary>Add a past product</summary><input type="search" aria-label="Past product" placeholder="Find by product name or brand"><div></div></details>';
+     const search=repeat.querySelector("input"),matches=repeat.querySelector("div");
+     search.oninput=()=>{
+       const q=search.value.trim().toLowerCase();
+       matches.replaceChildren();
+       for(const [name,item] of previous){
+         if(!(name+" "+(item.productAlias||"")).toLowerCase().includes(q))continue;
+         const button=document.createElement("button");
+         button.type="button";
+         button.textContent=name;
+         button.onclick=()=>{
+           const list=form.querySelector("[data-items]");
+           list.insertAdjacentHTML("beforeend",itemEditor({...item,id:uid(),price:"",quantity:1}));
+           repeat.querySelector("details").open=false;
+           list.lastElementChild.querySelector("[data-item-price]").focus();
+           reconcile();
+           saveDraft();
+         };
+         matches.append(button);
+         if(matches.childElementCount>=8)break;
+       }
+       if(!matches.childElementCount)matches.textContent="No matching past items.";
+     };
+     search.oninput();
+   }
    form.addEventListener("input",reconcile);
    form.addEventListener("input",saveDraft);
    form.addEventListener("change",saveDraft);
    form.addEventListener("click",e=>{if(e.target.closest("[data-add-item]")){form.querySelector("[data-items]").insertAdjacentHTML("beforeend",itemEditor());reconcile();saveDraft();}if(e.target.closest("[data-remove-item]")){e.target.closest(".expense-item").remove();reconcile();saveDraft();}});
-   form.addEventListener("submit",e=>{e.preventDefault();commitExpense(form);});reconcile();
+   form.addEventListener("submit",e=>{e.preventDefault();commitExpense(form,e.submitter?.hasAttribute("data-and-split"));});reconcile();
  });
 }
 
@@ -2035,6 +2366,7 @@ function insights() {
     <div class="month-switch"><button class="secondary" data-period="-1" aria-label="Earlier month">‹</button>
     <button class="secondary" data-period="0" aria-label="Insights for this month">${label(selected)}</button>
     <button class="secondary" data-period="1" aria-label="Later month">›</button></div></div>
+    ${priceLab()}
     <div class="insight-grid">
     <section class="card pulse">
       <span class="eyebrow">Credits minus spending</span><div class="net-value ${net<0?"shortfall":""}">${fmt(net)}</div>
@@ -2121,6 +2453,8 @@ function render() {
 }
 
 function bindEvents() {
+  bindPriceLab();
+  document.querySelectorAll("[data-split]").forEach(btn=>btn.onclick=()=>showSplit(state.transactions.find(t=>t.id===btn.dataset.split)));
   document.querySelectorAll("[data-bank]").forEach(button=>button.onclick=showBankImport);
   document.querySelectorAll("[data-relabel]").forEach(button=>button.onclick=e=>{
     e.stopPropagation();

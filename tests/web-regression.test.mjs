@@ -237,3 +237,49 @@ test("reject bad CRC, invalid currency, missing merchant reference, duplicate am
  ]) assert.equal(ctx.parsePaymentQR(exampleQR(crc,overrides)),null);
  assert.equal(ctx.qrFields("0002012608trunc"),null);
 });
+
+test("pasted UPI alerts deduplicate on reference and support attaching a basket once",async()=>{
+ const {read,review}=ctx.MoneyLensBank;
+ const sms="ICICI Bank Savings Account XX999 is debited for Rs 59.90 on 18-Feb-26 at 20:10:20 for payment to DEMO STORE from UPI App. UPI Ref. No.: 000003. Call support.";
+ const {rows,repeated}=await read([sms,sms,sms.replace("000003","000004")].join(" "));
+ assert.equal(rows.length,2);assert.equal(repeated,1);
+ assert.equal(rows[0].merchant,"DEMO STORE");
+ assert.equal(rows[0].date,"2026-02-18");
+ const enriched={...rows[0],items:[{name:"Box",price:59.90}]};
+ assert.equal(review([enriched],rows)[0].attach,rows[0]);
+ assert.equal(review([enriched],[enriched])[0].known,true);
+ assert.equal(review(rows,[enriched])[0].known,true);
+ assert.equal(review([enriched],[{...rows[0],amount:100}])[0].attach,undefined);
+});
+test("unit pricing compares variants in one basket, separates dimensions and counts multipacks",()=>{
+ const groups=ctx.priceGroups([{date:"2026-01-01",items:[
+  {name:"Salted Makhana 2 × 40 g",quantity:2,price:200},
+  {name:"Masala Makhana 20 g",quantity:1,price:30},
+  {name:"Makhana 3 pcs",quantity:1,price:60},
+  {name:"Soap 2 x 1 ltr",quantity:2,price:160},
+  {name:"Loose apples",price:80}
+ ]}]);
+ assert.equal(groups.length,3);assert.equal(groups[0].length,2);
+ assert.equal(groups[0][0].rate,1.25);assert.equal(groups[0][1].rate,1.5);
+ assert.equal(groups.find(g=>g[0].base==="ml")[0].rate,.04);
+});
+test("equal, percentage and sale shares reconcile to paise without adding another expense",()=>{
+ const tx={amount:100.01,items:[{},{},{}]};
+ const people=[{percent:65},{percent:35}];
+ const plan={people,mode:"items",lines:[{price:70,owner:0},{price:70,owner:1},{price:30.01,owner:0,full:true}]};
+ assert.deepEqual([...ctx.splitShares(tx,plan)],[6501,3500]);
+ assert.deepEqual([...ctx.splitShares(tx,{mode:"equal",people})],[5001,5000]);
+ assert.deepEqual([...ctx.splitShares(tx,{mode:"percent",people})],[6501,3500]);
+ assert.equal(ctx.splitBalance({...tx,split:plan}).due,35);
+ people[1].settled=true;
+ assert.equal(ctx.splitBalance({...tx,split:plan}).due,0);
+ assert.throws(()=>ctx.splitShares(tx,{mode:"percent",people:[{percent:35},{percent:75}]}),/100%/);
+ plan.lines[2].price=103;
+ assert.throws(()=>ctx.splitShares(tx,plan),/exceed/);
+});
+test("unmatched amount stays separate from item categories",()=>{
+ const tx={category:"Food",amount:90,items:[{price:40,category:"Food"}],receipt:{subtotal:40,fees:5}};
+ const parts=ctx.purchaseAllocations(tx);
+ assert.equal(parts.reduce((s,t)=>s+t.cents,0),9000);
+ assert.equal(parts.find(p=>p.category==="Other").cents,4500);
+});

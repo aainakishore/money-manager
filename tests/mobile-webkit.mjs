@@ -89,7 +89,7 @@ try{
   assert.equal(await page.locator("#import.active [data-merchant]").inputValue(),"Long merchant name for a compact display");
   assert.equal(await page.locator("#import.active [data-amount]").inputValue(),"123.45");
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),width+"px editor overflow");
-  await page.locator("[data-expense-mode=import] button[type=submit]").click();
+  await page.locator("[data-expense-mode=import] button.primary[type=submit]").click();
   await page.waitForSelector("#orders.active");
   assert.equal(await page.locator("#orderCount").textContent(),"1 transaction");
   await page.locator("#orderSearch").fill("not present");
@@ -338,6 +338,42 @@ try{
     await choose();
     await page.locator(".bank-sheet [role=status]").filter({hasText:"already imported"}).waitFor();
     assert.equal(await page.locator(".bank-list input").count(),0);
+  }
+  if(width===375||width===1024){
+    await page.click('[data-tab="orders"]');
+    await page.click('#orders [data-bank]');
+    await page.click('.sms-paste summary');
+    const sms="ICICI Bank Savings Account XX999 is debited for Rs 120.00 on 15-Feb-26 at 10:30:00 for payment to EXAMPLE MART from UPI App. UPI Ref. No.: 001023.";
+    await page.fill(".sms-paste textarea",sms+" "+sms);
+    await page.click("[data-read]");
+    assert.equal(await page.locator(".bank-list input:checked").count(),1);
+    await page.click(".bank-sheet [data-add]");
+    const entry=page.locator(".order-entry").filter({hasText:"EXAMPLE MART"});
+    await entry.locator(".tx-meta strong").click();
+    for(const [name,price] of [["Plain Makhana 50 g","80"],["Salted Makhana 25 g","80"],["Soap","40"]]){
+      await entry.locator("[data-add-item]").click();
+      const line=entry.locator(".expense-item").last();
+      await line.locator("[data-item-name]").fill(name);
+      await line.locator("[data-item-price]").fill(price);
+    }
+    await entry.locator("[data-and-split]").click();
+    await page.fill('[data-person="1"]',"Sam");
+    await page.selectOption('[data-owner="1"]',"1");
+    await page.check('[data-full="2"]');
+    assert.equal(await page.locator(".share-summary strong").textContent(),"₹80");
+    assert.ok(await page.locator(".split-sheet").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.click("[data-save-split]");
+    await page.reload();
+    await page.click('[data-tab="orders"]');
+    assert.match(await entry.locator("[data-split]").textContent(),/₹40 owed/);
+    await entry.locator("[data-split]").click();
+    await page.check('[data-paid="1"]');
+    await page.click("[data-save-split]");
+    assert.match(await entry.locator("[data-split]").textContent(),/Settled/);
+    await page.click('[data-tab="insights"]');
+    await page.fill("[data-unit-search]","makhana");
+    assert.equal(await page.locator(".pack-row").count(),2);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   }
   console.log("WebKit layout and expense interactions passed at "+width+"px");
   await context.close();
