@@ -133,6 +133,7 @@ function loadScript(src) {
 var browserSyncRecords;
 var browserStorageBlocked;
 var browserStorageSnapshot;
+var pendingZepto=[];
 const syncCategoryPairs=[["Groceries","groceries"],["Food","foodDelivery"],["Shopping","shopping"],["Beauty","beauty"],["Supplements","supplements"],["Clothing","clothing"],["Bills","bills"],["Transport","transport"],["Subscriptions","subscriptions"],["Electronics","electronics"],["Travel","travel"],["Entertainment","entertainment"],["Medical","medical"],["Education","education"],["Fitness","fitness"],["Housing","housing"],["Household","household"],["Domestic Help","domesticHelp"],["Vehicle","vehicle"],["Insurance","insurance"],["Taxes","taxes"],["Finance","finance"],["Family","family"],["Pets","pets"],["Festivals","festivals"],["Gifts","gifts"],["Charity","charity"],["Work","work"],["Jewellery","jewellery"],["Digital Services","digitalServices"],["Agriculture","agriculture"],["Services","miscServices"],["Other","other"]];
 const syncUUID=x=>typeof x==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 const syncID=x=>String(x).toLowerCase();
@@ -209,11 +210,12 @@ function revisionFor(old,id){return {id,revision:uid(),ancestors:old?[...new Set
 function writeBrowserSnapshot(value){
  const current=localStorage.getItem("moneylens.transactions");
  if(current!==browserStorageSnapshot)throw Error("Another tab changed expenses. Reload this tab before saving or syncing.");
+ if(value.pendingZepto===undefined && pendingZepto.length)value.pendingZepto=pendingZepto;
  const encoded=JSON.stringify(value);
  localStorage.setItem("moneylens.transactions",encoded);
  browserStorageSnapshot=encoded;
 }
-function persistBrowserTransactions(next){
+function persistBrowserTransactions(next,pending=pendingZepto){
  if(browserStorageBlocked)throw Error("Existing storage is unreadable");
  validateLiteBalances(next);
  const previous=new Map(state.transactions.map(t=>[syncID(t.id),t])),old=new Map((browserSyncRecords||[]).map(r=>[r.id,r])),newRows=new Map(next.map(t=>[syncID(t.id),t]));
@@ -224,7 +226,8 @@ function persistBrowserTransactions(next){
  for(const [id,tx] of newRows){const prior=old.get(id);records.push(prior&&stableJSON(previous.get(id))===stableJSON(tx)?prior:revisionFor(prior,id));}
  for(const [id,prior] of old)if(!newRows.has(id))records.push(previous.has(id)?{...revisionFor(prior,id),wire:null,wireJSON:null,dirty:false}:prior);
  if(records.some(r=>r.ancestors.length>2000))throw Error("Revision history limit");
- writeBrowserSnapshot({format:"moneylens-local-1",transactions:next,records});
+ writeBrowserSnapshot({format:"moneylens-local-1",transactions:next,records,pendingZepto:pending});
+ pendingZepto=pending;
  browserSyncRecords=records;state.transactions=next;
 }
 function prepareBrowserLedger(){
@@ -297,6 +300,7 @@ function validateBackup(data) {
   if (data.transactions!==null && !Array.isArray(ledger) && (ledger?.format!=="moneylens-local-1" ||
       !Array.isArray(ledger.transactions)||!Array.isArray(ledger.records)||ledger.records.some(r=>!syncUUID(r?.id)||!Array.isArray(r.ancestors)))) invalid();
   const text=v=>typeof v==="string";
+  if(ledger?.pendingZepto && (!Array.isArray(ledger.pendingZepto)||!ledger.pendingZepto.every(MoneyLensZepto.validPart)))invalid();
   const validItem=i=>text(i?.name)&&validMoney(i.price)&&(!i.quantity||Number.isFinite(i.quantity));
   if(new Set(rows.map(t=>syncID(t?.id))).size!==rows.length || rows.some(t=>!syncUUID(t?.id)||!text(t.merchant)||
      (t.liteSummaryCount!=null&&(!Number.isSafeInteger(t.liteSummaryCount)||t.liteSummaryCount<1||t.liteTopUp||t.liteFundingID||t.creditKind))||
@@ -642,9 +646,14 @@ function loadTransactions(){
  try{
   const raw=localStorage.getItem("moneylens.transactions");
   browserStorageSnapshot=raw;
+  pendingZepto=[];
   if(raw===null){browserSyncRecords=[];browserStorageBlocked=false;return [];}
   const saved=JSON.parse(raw),rows=Array.isArray(saved)?saved:saved.format==="moneylens-local-1"?saved.transactions:null;
   if(!Array.isArray(rows))throw Error("Invalid stored transactions");
+  if(saved.pendingZepto?.length){
+    if(!Array.isArray(saved.pendingZepto)||!saved.pendingZepto.every(MoneyLensZepto.validPart))throw Error("Invalid invoice queue");
+    pendingZepto=saved.pendingZepto;
+  }
   browserSyncRecords=Array.isArray(saved)?[]:saved.records;
   if(!Array.isArray(browserSyncRecords)||browserSyncRecords.some(r=>!r||typeof r.id!=="string"||!Array.isArray(r.ancestors)))throw Error("Invalid stored revision history");
   browserStorageBlocked=false;
@@ -1777,6 +1786,123 @@ function expenseMatches(tx, filters={}){
  const hay=[tx.creditKind, tx.liteTopUp ? 'UPI Lite top-up' : tx.liteFundingID ? 'Paid from UPI Lite' : '',tx.merchant,tx.merchantRef,tx.category,categoryMeta(tx.category).name,tx.subcategory,tx.receipt?.invoiceNumber,...(tx.items||[]).flatMap(i=>[i.name,i.productAlias,i.category,categoryMeta(i.category).name,i.subcategory])].join(" ").toLowerCase();
  return search.toLowerCase().trim().split(/\s+/).every(t=>hay.includes(t));
 }
+function zeptoButton(){
+  return `<button type="button" class="zepto-open" data-zepto>
+    <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2zM9 9h6M9 13h3m3 0h.1"/></svg>
+    <span>Zepto invoices<small>${pendingZepto.length?pendingZepto.length+" waiting for a payment":"Match PDFs to bank payments"}</small></span>
+    <span aria-hidden="true">${pendingZepto.length?"Review ›":"＋"}</span>
+  </button>`;
+}
+
+function showZepto(){
+  const original=state.transactions;
+  const dialog=document.createElement("dialog");
+  dialog.className="zepto-sheet";
+  dialog.innerHTML=`<header><h2>Zepto invoices</h2><button class="secondary" data-close>Close</button></header>
+    <p>Choose all PDFs for an order together. Only matching payments get items. The original PDFs stay on your device.</p>
+    <label class="file-button secondary">＋ Choose PDFs<input type="file" multiple accept="application/pdf,.pdf" aria-label="Choose Zepto invoices"></label>
+    <p class="z-report" role="status"></p><div class="z-orders"></div>
+    <footer><p data-count></p><button class="primary" data-save hidden>Save matches</button>
+    <button class="pay-switch" data-bank-next>Paste bank messages</button></footer>`;
+  const q=selector=>dialog.querySelector(selector);
+  const report=q(".z-report"),list=q(".z-orders"),save=q("[data-save]"),input=q("input"),bank=q("[data-bank-next]");
+  const files=[...pendingZepto],failed=[];
+  let groups=[],selects=[],duplicates=0;
+  function update(){
+    const used=new Set();
+    let conflict=false,waiting=0,skipped=0;
+    selects.forEach((el,i)=>{
+      const g=groups[i],match=g.candidates.find(c=>c.tx.id===el.value);
+      const feedback=el.closest("article").querySelector(".z-match");
+      feedback.classList.toggle("exact",!!match && match.tx.date===g.date && Math.abs(match.diff)<=100);
+      if(match){
+        if(used.has(el.value))conflict=true;
+        used.add(el.value);
+        feedback.textContent=(g.target===el.value?"Auto-matched":"Selected")+
+          (match.diff?" · Payment "+fmt(Math.abs(match.diff)/100)+(match.diff>0?" higher":" lower"):" · Exact amount")+
+          (match.tx.date!==g.date?" · Different date":"");
+      }else if(el.value==="skip"){
+        skipped++;
+        feedback.textContent="Remove these PDFs from the waiting list. History stays unchanged.";
+      }else{
+        waiting++;
+        feedback.textContent=g.candidates.length?"Review the date and total before choosing a payment.":
+          "Waiting for a Zepto debit. Purchases with items or splits are protected.";
+      }
+    });
+    q("[data-count]").textContent=conflict?"One payment cannot be used twice.":groups.length?
+      used.size+" to match · "+waiting+" waiting"+(skipped?" · "+skipped+" removed":"")+" · No new debits":"";
+    save.disabled=bank.disabled=conflict;
+    save.hidden=!groups.length;
+    save.textContent=used.size?"Save matches":"Save waiting list";
+    bank.textContent=groups.length?"Save & import bank messages":"Import bank messages";
+  }
+  function preview(){
+    const plan=MoneyLensZepto.plan(original,files);
+    groups=plan.groups;
+    duplicates=plan.duplicates;
+    report.textContent=[groups.length?groups.length+" order"+(groups.length===1?"":"s"):"",duplicates?duplicates+" already included":"",...failed].filter(Boolean).join(" · ");
+    list.innerHTML=groups.map((g,index)=>{
+      const count=g.lines.length;
+      return `<article><header><div><small>${esc(g.date)} · ${g.batch.length} PDF${g.batch.length===1?"":"s"}</small>
+        <h3>Order …${esc(g.key.split("|").pop().slice(-6))}</h3></div><b>${fmt(g.total/100)}</b></header>
+        <div class="z-sub">${fmt(g.subtotal/100)} in items + ${fmt(g.fees/100)} fees${g.existing?" · Includes previous PDFs":""}</div>
+        <details class="basket"><summary>${count} new item${count===1?"":"s"}</summary>
+          ${g.lines.map(t=>`<div class="basket-line"><span>${esc(t.name)}<small>${t.quantity} × ${fmt(t.price/t.quantity)}</small></span><b>${fmt(t.price)}</b></div>`).join("")}
+        </details>
+        <label>Payment in History<select aria-label="Payment for order ${index+1}">
+          <option value="">Keep waiting for a payment</option>
+          ${g.candidates.map(c=>`<option value="${esc(c.tx.id)}" ${g.target===c.tx.id?"selected":""}>${fmt(c.tx.amount)} · ${esc(c.tx.date)} · ${esc(c.tx.merchant)} · …${esc(c.tx.id.slice(-4))}</option>`).join("")}
+          <option value="skip">Remove from list</option>
+        </select></label><p class="z-match"></p></article>`;
+    }).join("");
+    selects=[...list.querySelectorAll("select")];
+    list.onchange=update;
+    update();
+  }
+  input.onchange=async()=>{
+    const chosen=[...input.files];
+    if(!chosen.length)return;
+    input.value="";
+    failed.length=0;
+    save.disabled=bank.disabled=input.disabled=true;
+    list.inert=true;
+    for(const [i,file] of chosen.entries()){
+      if(!dialog.open)return;
+      report.textContent="Reading on device · "+(i+1)+" of "+chosen.length;
+      try{
+        files.push(await MoneyLensZepto.read(file));
+      }catch{
+        failed.push(file.name+" couldn’t be read. Choose a text-based Zepto invoice (up to 12 MB).");
+      }
+    }
+    if(!dialog.open)return;
+    list.inert=input.disabled=false;
+    preview();
+  };
+  function commit(openBank){
+    if(original!==state.transactions){report.textContent="History changed. Reopen invoices to review.";return;}
+    if(groups.length)try{
+      const result=MoneyLensZepto.apply(original,groups,selects.map(s=>s.value),inferCategoryWithConfidence);
+      persistBrowserTransactions(result.transactions,result.pending);
+      state.tab="orders";
+      render();
+      const heading=document.querySelector("#orders .page-subtitle");
+      heading.textContent=result.matched+" payments updated · "+result.pending.length+" PDFs waiting. No new debits.";
+      window.scrollTo(0,0);
+    }catch(error){report.textContent=error.message;return;}
+    dialog.close();
+    if(openBank)showBankImport();
+  }
+  save.onclick=()=>commit(false);
+  bank.onclick=()=>commit(true);
+  q("[data-close]").onclick=()=>dialog.close();
+  dialog.onclose=()=>dialog.remove();
+  document.body.append(dialog);
+  preview();
+  dialog.showModal();
+}
+
 function showBankImport() {
   const dialog=document.createElement("dialog");
   dialog.className="bank-sheet";
@@ -1900,13 +2026,24 @@ function showBankImport() {
               items:row.items,receipt:row.receipt,category:target.categoryConfirmed?target.category:row.category});
           }else fresh.push(row);
         }
-        try { persistBrowserTransactions([...fresh,...original.map(t=>changes.get(t.id)||t)]); }
+        let linked=0,reviewInvoices=false;
+        try {
+          const next=[...fresh,...original.map(t=>changes.get(t.id)||t)];
+          if(pendingZepto.length){
+            const {groups}=MoneyLensZepto.plan(next,pendingZepto);
+            const result=MoneyLensZepto.apply(next,groups,groups.map(g=>g.target),inferCategoryWithConfidence);
+            persistBrowserTransactions(result.transactions,result.pending);
+            linked=result.matched;
+            reviewInvoices=groups.some(g=>!g.target && g.candidates.length);
+          }else persistBrowserTransactions(next);
+        }
         catch(error){info.textContent=error.message;return;}
         dialog.close();
         state.tab="orders";
         render();
         window.scrollTo(0,0);
-        document.querySelector("#orders .page-subtitle").textContent=fresh.length+" added · "+changes.size+" updated. Tap a category to edit it.";
+        document.querySelector("#orders .page-subtitle").textContent=fresh.length+" added · "+changes.size+" updated."+(linked?" Matched "+linked+" Zepto orders.":"");
+        if(reviewInvoices)showZepto();
       };
   }
 }
@@ -2084,6 +2221,7 @@ function showSplit(tx){
 function orders(){
  return '<div class="expenses-heading"><div class="flex-title"><h1 class="screen-title">History</h1><button class="pay-switch" data-tab="sources">Export &amp; restore</button></div><p class="page-subtitle">Tap a category to personalise your history.</p></div>'+
  '<div class="expense-toolbar"><button class="primary" id="manualOrder">+ Expense</button><button class="secondary" id="manualCredit">+ Credit</button><button class="secondary" data-bank>Import bank alerts</button><details class="expense-tools"><summary>Tools <span aria-hidden="true">⌄</span></summary><div class="expense-tool-menu"><button class="secondary" id="manualLite">+ UPI Lite top-up</button><button class="secondary" data-scan-pay>Scan and Pay</button><button class="secondary" id="merchantIconsBtn">Merchant icons</button><button class="secondary" id="syncBtn">Encrypted sync</button><button class="secondary" id="addCategoryBtn">Create custom category</button></div></details></div>'+
+ zeptoButton()+
  '<section class="card order-filters"><label class="order-search-label"><input id="orderSearch" type="search" aria-label="Search history" placeholder="Search history" autocomplete="off"></label>'+
  '<details id="orderFilterDetails" class="filter-details"><summary aria-label="Filters and sorting">Filters <span id="orderFilterCount" class="filter-count" hidden></span></summary>'+
  '<div class="filter-grid"><label class="filter-category">Category<select id="orderCategory"><option value="">All categories</option>'+categoryOptions("")+'</select></label>'+
@@ -2156,6 +2294,7 @@ function entryScreen() {
       <button class="primary" data-new="expense">Add expense</button>
       <button class="secondary" data-new="credit">Add credit</button>
       <button class="secondary" data-bank>Import bank alerts</button>
+      ${zeptoButton()}
       <button class="secondary" data-new="lite">UPI Lite top-up</button>
       <button class="secondary" data-scan-pay>Scan and Pay</button>
     </section>`}
@@ -2453,6 +2592,7 @@ function render() {
 }
 
 function bindEvents() {
+  document.querySelectorAll("[data-zepto]").forEach(button=>button.onclick=showZepto);
   bindPriceLab();
   document.querySelectorAll("[data-split]").forEach(btn=>btn.onclick=()=>showSplit(state.transactions.find(t=>t.id===btn.dataset.split)));
   document.querySelectorAll("[data-bank]").forEach(button=>button.onclick=showBankImport);

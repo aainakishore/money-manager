@@ -7,6 +7,7 @@ import {TextEncoder, TextDecoder} from "node:util";
 const storage=new Map();
 const ctx=vm.createContext({Blob,crypto:{randomUUID,subtle:webcrypto.subtle,getRandomValues:webcrypto.getRandomValues.bind(webcrypto)},URL,URLSearchParams,TextEncoder,TextDecoder,localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},alert:()=>{},console});
 const source=readFileSync(new URL("../web/app.js",import.meta.url),"utf8").replace(/\brender\(\);\s*$/,"");
+vm.runInContext(readFileSync(new URL("../web/zepto.js",import.meta.url),"utf8"),ctx);
 vm.runInContext(source,ctx);
 const run=s=>vm.runInContext(s,ctx);
 test("UPI handoff accepts recipient IDs and preserves fixed QR payment details",()=>{
@@ -282,4 +283,53 @@ test("unmatched amount stays separate from item categories",()=>{
  const parts=ctx.purchaseAllocations(tx);
  assert.equal(parts.reduce((s,t)=>s+t.cents,0),9000);
  assert.equal(parts.find(p=>p.category==="Other").cents,4500);
+});
+
+const zepto = ctx.MoneyLensZepto;
+const part = {date:"2026-02-04", order:"SAMPLE999A", group:"2026-02-04|SAMPLE999", number:"DEMO01",
+  subtotal:9500, fees:500, total:10000, items:[{name:"Test rice 500 g",quantity:2,price:95}]};
+const debit = {id:"tx", merchant:"Zepto", date:part.date, amount:100, items:[]};
+const hint = () => ({category:"Groceries"});
+
+test("Zepto invoices wait without creating payments, group by order and append later parts exactly once",()=>{
+  const waiting=zepto.plan([], [part,part]);
+  assert.equal(waiting.duplicates,1);
+  const result=zepto.apply([],waiting.groups,[],hint);
+  assert.equal(result.transactions.length,0);
+  assert.equal(result.pending.length,1);
+  const first=zepto.plan([debit], result.pending);
+  assert.equal(first.groups[0].target,debit.id);
+  const {transactions}=zepto.apply([debit],first.groups,[debit.id],hint);
+  const extra={...part,number:"DEMO02",order:"SAMPLE999B"};
+  const next=zepto.plan(transactions,[part,extra]);
+  assert.equal(next.duplicates,1);
+  assert.equal(next.groups[0].total,20000);
+  assert.equal(next.groups[0].target,undefined);
+  const saved=zepto.apply(transactions,next.groups,[debit.id],hint).transactions;
+  assert.equal(saved.length,1);
+  assert.equal(saved[0].amount,100);
+  assert.equal(saved[0].items.length,2);
+  assert.equal(saved[0].receipt.fees,10);
+  assert.equal(saved[0].receipt.warnings.length,1);
+  assert.equal(zepto.plan(saved,[part,extra]).groups.length,0);
+  const together=zepto.plan([{...debit,amount:200}],[extra,part]);
+  assert.equal(together.groups.length,1);
+  assert.equal(together.groups[0].target,debit.id);
+});
+
+test("Zepto matching requires uniqueness and leaves protected purchases alone",()=>{
+  const group=patch=>zepto.plan([{...debit,...patch}],[part]).groups[0];
+  for(const patch of [{merchant:"Another shop"},{split:{}},{items:part.items},{upiPending:true},{creditKind:"refund"},{liteTopUp:true}]){
+    assert.equal(group(patch).candidates.length,0);
+  }
+  assert.equal(group({amount:101.01}).target,undefined);
+  assert.equal(group({amount:99.99}).target,debit.id);
+  assert.equal(group({date:"2026-02-03"}).target,undefined);
+  assert.equal(zepto.plan([debit,{...debit,id:"two"}],[part]).groups[0].target,undefined);
+  const {groups}=zepto.plan([debit],[part,{...part,group:part.date+"|SAMPLE1",order:"SAMPLE1",number:"DEMO03"}]);
+  assert.ok(groups.every(g=>!g.target));
+  assert.throws(()=>zepto.apply([debit],groups,[debit.id,debit.id],hint),/different payment/);
+  const legacy={...debit,items:part.items,receipt:{adapter:"Zepto",subtotal:95,fees:5}};
+  assert.equal(zepto.plan([legacy],[part]).duplicates,1);
+  assert.throws(()=>zepto.plan([],[{...part,total:999}]),/Incomplete/);
 });

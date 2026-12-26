@@ -375,6 +375,32 @@ try{
     assert.equal(await page.locator(".pack-row").count(),2);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   }
+  if(width===393){
+    await page.reload();
+    await page.click('[data-tab="orders"]');
+    await page.click('#orders [data-zepto]');
+    const invoice=resolve("tests/fixtures/zepto-demo.pdf");
+    await page.locator('.zepto-sheet input').setInputFiles(invoice);
+    await page.locator('.z-orders article').waitFor({timeout:8000});
+    assert.match(await page.locator(".basket").textContent(),/Test Rice 500 g/);
+    assert.ok(await page.locator(".zepto-sheet").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.click('.zepto-sheet [data-save]');
+    await page.reload();
+    await page.click('[data-tab="orders"]');
+    assert.match(await page.locator('#orders [data-zepto]').textContent(),/1 waiting/);
+    await page.click('#orders [data-bank]');
+    await page.click('.sms-paste summary');
+    await page.fill(".sms-paste textarea","ICICI Bank Savings Account XX999 is debited for Rs 100.00 on 04-Feb-26 at 11:10:00 for payment to ZEPTO MARKETPLACE from UPI App. UPI Ref. No.: 000005000001.");
+    await page.click(".bank-sheet [data-read]");
+    await page.click(".bank-sheet [data-add]");
+    await page.reload();
+    await page.click('[data-tab="orders"]');
+    assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem("moneylens.transactions")).transactions.filter(t=>t.zeptoOrder).map(t=>[t.amount,t.items.length,t.items[0].quantity,t.receipt.fees])),[[100,2,2,5]]);
+    await page.click('#orders [data-zepto]');
+    await page.locator('.zepto-sheet input').setInputFiles(invoice);
+    await page.locator(".z-report").filter({hasText:"already included"}).waitFor({timeout:8000});
+    assert.equal(await page.locator(".z-orders article").count(),0);
+  }
   console.log("WebKit layout and expense interactions passed at "+width+"px");
   await context.close();
  }

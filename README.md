@@ -159,6 +159,16 @@ On the web, open **Add** to enter expenses, credits and UPI Lite top-ups. Option
 
 [Apple: iPhone web apps](https://support.apple.com/guide/iphone/iphea86e5236/ios) · [Apple: Safari web apps on Mac](https://support.apple.com/en-in/104996).
 
+### Match Zepto PDFs to bank messages
+
+1. In **History → Import bank alerts → Paste bank messages**, paste the ICICI debit alerts and save the payments. Skip this step if the payments are already in History.
+2. Open **History → Zepto invoices → Choose PDFs**. Select all parts of each order. Use original, text-based Zepto PDFs up to 12 MB each. Screenshots and scans have no supported text layer.
+3. Expand the item lists to check quantities and prices. MoneyLens preselects a unique same-day Zepto payment within ₹1 of the combined invoice total. For other amounts or adjacent dates, check the difference and choose the right payment yourself. Tap **Save matches**.
+
+You can also start with PDFs and tap **Save waiting list**. When you import the alerts later, MoneyLens attaches unambiguous matches and leaves the rest for review. Invoices never create a debit or change its amount. Duplicate invoice numbers are skipped. Existing manual item lists and split bills are protected.
+
+PDFs are read on the device. MoneyLens saves the extracted invoice details locally and includes them in full web backups. Keep your original files separately.
+
 ## 5. Native receipt workflow
 
 1. Save an invoice PDF from DMart, Zepto, Blinkit, MilkBasket, Instamart, Amazon, Swiggy, Zomato or another merchant to Files, or take a screenshot.
