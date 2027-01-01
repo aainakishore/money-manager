@@ -119,8 +119,8 @@
   }
 
   function merchant(t) {
-    return !t.creditKind&&!t.liteTopUp&&!t.liteSummaryCount&&!t.upiPending &&
-      [t.merchant,t.merchantRef,t.receipt?.adapter].some(v=>/zepto|kiranakart/i.test(v||""));
+    return !t.creditKind&&!t.liteTopUp&&!t.liteSummaryCount&&!t.upiPending&&!t.cardRepayment &&
+      [t.merchant,t.merchantRef,t.receipt?.adapter].some(v=>/\b(?:zepto|kiranakart)\b/i.test(v||""));
   }
 
   function plan(transactions,parts) {
@@ -164,13 +164,29 @@
         return !t.items?.length && !t.zeptoOrder && !t.receipt &&
           Math.abs(Date.parse(t.date)-Date.parse(date))<=86400000;
       }).map(t=>({tx:t,diff:cents(t.amount)-total})).sort((a,b)=>Math.abs(a.diff)-Math.abs(b.diff));
-      const near=candidates.filter(({tx,diff})=>tx.date===date && Math.abs(diff)<=100);
+      // Never assume missing items are a discount. A small reduction on a bank
+      // debit is plausible when several sub-invoices make up the basket.
+      const near=candidates.filter(({tx,diff})=>tx.date===date && (
+        Math.abs(diff)<=100 ||
+        (tx.bankFingerprint && diff<0 && -diff<=Math.min(2000,total*0.02) &&
+         (existing || batch.some(p=>/\dA$/i.test(p.order))))));
       groups.push({key,date,batch,existing,subtotal,fees,total,lines,candidates,near});
     }
+    const reserved=new Set();
     for(const g of groups){
       // Require a unique match in both directions, independent of file order.
       const id=g.near.length===1?g.near[0].tx.id:null;
-      if(id&&!groups.some(other=>other!==g && other.near.some(c=>c.tx.id===id)))g.target=id;
+      if(id&&!groups.some(other=>other!==g && other.near.some(c=>c.tx.id===id))){
+        g.target=id;
+        reserved.add(id);
+      }
+    }
+    for(const g of groups){
+      // A payment already matched to another order isn't a fallback for this one.
+      g.candidates=g.candidates.filter(c=>c.tx.id===g.target||!reserved.has(c.tx.id));
+      const sameDay=g.candidates.filter(c=>c.tx.date===g.date);
+      if(!g.target && sameDay.length===1 && !groups.some(other=>other!==g && !other.target &&
+        other.date===g.date && other.candidates.some(c=>c.tx===sameDay[0].tx)))g.suggestion=sameDay[0];
     }
     return {groups,duplicates};
   }

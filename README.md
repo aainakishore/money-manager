@@ -163,11 +163,18 @@ On the web, open **Add** to enter expenses, credits and UPI Lite top-ups. Option
 
 1. In **History → Import bank alerts → Paste bank messages**, paste the ICICI debit alerts and save the payments. Skip this step if the payments are already in History.
 2. Open **History → Zepto invoices → Choose PDFs**. Select all parts of each order. Use original, text-based Zepto PDFs up to 12 MB each. Screenshots and scans have no supported text layer.
-3. Expand the item lists to check quantities and prices. MoneyLens preselects a unique same-day Zepto payment within ₹1 of the combined invoice total. For other amounts or adjacent dates, check the difference and choose the right payment yourself. Tap **Save matches**.
+3. Use **Save matches** once for the whole batch. MoneyLens looks for a unique same-day payment within ₹1. For bank imports with a first invoice part or an existing order, it also accepts a payment below the invoice total by up to 2%, capped at ₹20. History shows any difference and keeps the bank amount.
+4. If only part of the order is present, **Select same-day payments** lets you explicitly include the proposed partial matches together. Check the listed amounts first. Anything left unmatched waits for additional PDFs or messages.
 
-You can also start with PDFs and tap **Save waiting list**. When you import the alerts later, MoneyLens attaches unambiguous matches and leaves the rest for review. Invoices never create a debit or change its amount. Duplicate invoice numbers are skipped. Existing manual item lists and split bills are protected.
+You can also start with PDFs and choose **Save for later**. Check **Open bank messages after saving** to continue straight to the paste field. Importing alerts attaches unambiguous matches without a second review. Invoices never create a debit. Duplicate invoice numbers are skipped, and manual item lists and split bills stay protected.
 
 PDFs are read on the device. MoneyLens saves the extracted invoice details locally and includes them in full web backups. Keep your original files separately.
+
+### Bank alerts and backup keys
+
+The web app recognises ICICI UPI mandates. A card bill acknowledgement adds no income. When the same paste contains one matching CRED CCBP mandate debit and one card bill acknowledgement for the same date and amount, History counts the debit once and excludes the repayment from spending. Different payment references stay separate.
+
+In **More → Backup & restore**, choose **Generate strong passphrase**, save it separately in a password manager, then confirm and create the encrypted backup. Each generated key is independent. Keep the original passphrase for each file. Enter it under **Restore a backup** to preview the file.
 
 ## 5. Native receipt workflow
 

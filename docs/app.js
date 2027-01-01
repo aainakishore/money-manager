@@ -380,21 +380,31 @@ function transactionsCSV(rows) {
   };
   const header=["Date","Merchant","Type","Amount INR","Bank debit INR","Credit INR","Spending INR","Category","Subcategory","Items","ID","Lite funding ID"];
   return "\uFEFF"+[header,...rows.map(t=>{
-    const kind=t.creditKind||(t.upiPending?"Pending":t.liteTopUp?"Lite top-up":t.liteSummaryCount?"Lite daily total":t.liteFundingID?"Lite purchase":"Expense");
+    const kind=t.cardRepayment?"Card repayment":t.creditKind||(t.upiPending?"Pending":t.liteTopUp?"Lite top-up":t.liteSummaryCount?"Lite daily total":t.liteFundingID?"Lite purchase":"Expense");
     return [t.date,t.merchant,kind,t.amount,!t.upiPending&&!t.creditKind&&!t.liteFundingID&&!t.liteSummaryCount?t.amount:0,t.creditKind?t.amount:0,
       spending.get(t.id)||0,t.category,t.subcategory,
       (t.items||[]).map(i=>i.name+" × "+(i.quantity??1)+" ("+i.price+")").join(" | "),t.id,t.liteFundingID];
   })].map(row=>row.map(cell).join(",")).join("\r\n");
 }
+function generateBackupPassphrase() {
+  // Each of the 32 symbols has exactly eight possible byte values.
+  const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes=crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes,b=>alphabet[b & 31]).join("").match(/.{4}/g).join("-");
+}
+
 function showBackup(root) {
   root.innerHTML=`<section class="card backup-panel"><h2>Save everything</h2>
     <p>${state.transactions.length} transactions on this device. Includes items, UPI Lite, your draft, household plan, categories, bills, portfolio, watchlist, lesson progress and preferences.</p>
-    <label>Backup passphrase<input data-password type="password" autocomplete="off" placeholder="12 or more characters"></label>
-    <p>Keep your passphrase separately. You’ll need it to restore this file.</p>
+    <label>Backup passphrase<input data-password type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Generate one or enter 12+ characters"></label>
+    <div class="key-actions"><button class="secondary" data-generate>Generate strong passphrase</button><button class="secondary" data-reveal>Show</button><button class="secondary" data-copy>Copy</button></div>
+    <p data-key-status role="status">Keep the passphrase in your password manager. MoneyLens cannot recover it for you.</p>
+    <label class="key-confirm" hidden><input type="checkbox" data-kept>I saved this passphrase separately</label>
     <button class="primary" data-backup>Create encrypted backup</button><div data-files></div>
     <p data-message role="status"></p></section>
     <section class="card backup-panel"><h2>Restore a backup</h2>
-    <p>Enter its passphrase above. Preview the file before replacing this device’s data.</p>
+    <p>Use the original passphrase for this file. Preview it before replacing your data.</p>
+    <label>Original passphrase<input data-unlock type="password" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></label>
     <label>Full backup file<input type="file" data-file accept=".mlbackup,application/octet-stream"></label>
     <button class="secondary" data-preview>Preview backup</button>
     <p role="status" data-review></p><button class="primary" data-restore hidden>Replace local data</button></section>
@@ -405,10 +415,44 @@ function showBackup(root) {
     <p>Merge supported transactions with another MoneyLens device using an .enc file.</p>
     <button class="secondary" data-sync>Open encrypted sync</button></section>`;
   const q=name=>root.querySelector("[data-"+name+"]");
-  const password=q("password");
+  const password=q("password"),unlock=q("unlock"),kept=q("kept"),note=q("key-status");
+  function resetExport(generated){
+    const link=q("files").querySelector("a");
+    if(link)URL.revokeObjectURL(link.href);
+    q("files").replaceChildren();
+    q("message").textContent="";
+    kept.checked=false;
+    kept.parentElement.hidden=!generated;
+    q("backup").disabled=generated;
+    note.textContent=generated?"Save this passphrase in your password manager before leaving. MoneyLens does not store it.":"Keep the passphrase separately. You need it to restore the backup.";
+  }
+  q("generate").onclick=()=>{
+    if(password.value && !confirm("Replace the current passphrase? Older backups still need their original passphrase."))return;
+    password.value=generateBackupPassphrase();
+    password.type="password";
+    q("reveal").textContent="Show";
+    resetExport(true);
+  };
+  q("reveal").onclick=()=>{
+    password.type=password.type==="password"?"text":"password";
+    q("reveal").textContent=password.type==="text"?"Hide":"Show";
+  };
+  q("copy").onclick=async()=>{
+    if(!password.value){note.textContent="Generate or enter a passphrase first.";return;}
+    try{
+      await navigator.clipboard.writeText(password.value);
+      note.textContent="Copied. Save it separately, then clear your clipboard.";
+    }catch{
+      password.type="text";q("reveal").textContent="Hide";
+      password.focus();password.select();
+      note.textContent="Use Copy on the selected passphrase and save it separately.";
+    }
+  };
+  kept.onchange=()=>{q("backup").disabled=!kept.checked;};
+  password.oninput=()=>resetExport(!kept.parentElement.hidden);
   let preview, original;
   const clear=()=>{preview=null;q("restore").hidden=true;q("review").textContent="";};
-  password.oninput=clear;q("file").onchange=clear;
+  unlock.oninput=clear;q("file").onchange=clear;
   q("sync").onclick=showSyncDialog;
   function offer(blob,ext,slot) {
     const file=new File([blob],"MoneyLens-"+localDate()+"."+ext,{type:blob.type});
@@ -425,22 +469,25 @@ function showBackup(root) {
     } else link.click();
   }
   q("backup").onclick=async()=>{
-    q("backup").disabled=true;q("message").textContent="Encrypting…";
+    if(!kept.parentElement.hidden&&!kept.checked)return;
+    const controls=[password,kept,q("generate"),q("backup")];
+    controls.forEach(el=>el.disabled=true);
+    q("message").textContent="Encrypting…";
     try {
       offer(await sealBackup(backupSnapshot(),password.value),"mlbackup",q("files"));
       q("message").textContent="Backup ready. Save this file in Files or a private folder.";
     }catch(e){q("message").textContent=e.message;}
-    finally{q("backup").disabled=false;}
+    finally{controls.forEach(el=>el.disabled=false);}
   };
   q("csv").onclick=()=>offer(new Blob([transactionsCSV(state.transactions)],{type:"text/csv"}),"csv",q("sheet"));
   q("preview").onclick=async()=>{
     clear();
-    const file=q("file").files[0],pass=password.value;
+    const file=q("file").files[0],pass=unlock.value;
     if(!file||file.size>50*1024*1024){q("review").textContent="Choose a backup under 50 MB.";return;}
     q("review").textContent="Checking file…";
     try {
       const candidate=await openBackup(new Uint8Array(await file.arrayBuffer()),pass);
-      if(file!==q("file").files[0]||pass!==password.value)return;
+      if(file!==q("file").files[0]||pass!==unlock.value)return;
       preview=candidate;original=backupSnapshot();
       q("review").textContent=`${new Date(preview.created).toLocaleString("en-IN")} · ${preview.count} transactions. This replaces ${state.transactions.length} local transactions and all listed settings. Save your current data first.`;
       q("restore").hidden=false;
@@ -729,7 +776,7 @@ function merchantDefaults(name,key=name) {
   return {merchant:name,category:hint.category,subcategory:hint.subcategory||null,merchantRef:key};
 }
 function canRelabel(tx) {
-  return !tx.creditKind&&!tx.liteTopUp&&!tx.liteSummaryCount&&!tx.upiPending;
+  return !tx.creditKind&&!tx.liteTopUp&&!tx.liteSummaryCount&&!tx.upiPending&&!tx.cardRepayment;
 }
 function needsCategory(tx) {
   return canRelabel(tx)&&!tx.categoryConfirmed&&!tx.subcategory&&
@@ -874,7 +921,7 @@ function transactionRow(tx, showDelete = false) {
   const review=needsCategory(tx);
   const suggestion=review?merchantHint(tx.merchant):null;
   const label=review ? suggestion?"Review · "+categoryMeta(suggestion.category).name:"Choose category" : tx.subcategory||meta.name;
-  const status=tx.creditKind || (tx.upiPending?"UPI · Awaiting confirmation":tx.liteTopUp?"UPI Lite top-up":
+  const status=tx.cardRepayment?"Card repayment · debit only":tx.creditKind || (tx.upiPending?"UPI · Awaiting confirmation":tx.liteTopUp?"UPI Lite top-up":
     tx.liteSummaryCount?"Lite total · "+tx.liteSummaryCount+" payments":tx.liteFundingID?"Paid from UPI Lite":"");
   const date=tx.date||"Date needs confirmation";
   const detail=tx.liteTopUp?fmt(liteRemaining(tx))+" left":!showDelete&&tx.items?.length?tx.items.length+" items":tx.bankChannel;
@@ -1204,7 +1251,7 @@ function showAddCategoryModal() {
 // Bank alerts report daily Lite totals. Itemised Lite payments replace that
 // day's summary paise for paise without creating a second bank debit.
 function spendingFor(rows) {
-  const items=rows.filter(t=>!t.creditKind&&!t.liteTopUp&&!t.upiPending);
+  const items=rows.filter(t=>!t.creditKind&&!t.liteTopUp&&!t.upiPending&&!t.cardRepayment);
   const allocated=new Map();
   for(const t of items)if(t.liteFundingID)allocated.set(t.date,(allocated.get(t.date)||0)+Math.round(t.amount*100));
   return items.flatMap(t=>{
@@ -1786,11 +1833,16 @@ function expenseMatches(tx, filters={}){
  const hay=[tx.creditKind, tx.liteTopUp ? 'UPI Lite top-up' : tx.liteFundingID ? 'Paid from UPI Lite' : '',tx.merchant,tx.merchantRef,tx.category,categoryMeta(tx.category).name,tx.subcategory,tx.receipt?.invoiceNumber,...(tx.items||[]).flatMap(i=>[i.name,i.productAlias,i.category,categoryMeta(i.category).name,i.subcategory])].join(" ").toLowerCase();
  return search.toLowerCase().trim().split(/\s+/).every(t=>hay.includes(t));
 }
+function waitingLabel(parts){
+  const n=new Set(parts.map(p=>p.group)).size;
+  return n+" waiting order"+(n===1?"":"s");
+}
+
 function zeptoButton(){
   return `<button type="button" class="zepto-open" data-zepto>
     <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2zM9 9h6M9 13h3m3 0h.1"/></svg>
-    <span>Zepto invoices<small>${pendingZepto.length?pendingZepto.length+" waiting for a payment":"Match PDFs to bank payments"}</small></span>
-    <span aria-hidden="true">${pendingZepto.length?"Review ›":"＋"}</span>
+    <span>Zepto invoices<small>${pendingZepto.length?waitingLabel(pendingZepto):"Match PDFs to bank payments"}</small></span>
+    <span aria-hidden="true">${pendingZepto.length?"Open ›":"＋"}</span>
   </button>`;
 }
 
@@ -1799,22 +1851,30 @@ function showZepto(){
   const dialog=document.createElement("dialog");
   dialog.className="zepto-sheet";
   dialog.innerHTML=`<header><h2>Zepto invoices</h2><button class="secondary" data-close>Close</button></header>
-    <p>Choose all PDFs for an order together. Only matching payments get items. The original PDFs stay on your device.</p>
+    <p>Choose all parts of each order together. We match your payments on this device. Unmatched orders wait for more PDFs or bank messages.</p>
     <label class="file-button secondary">＋ Choose PDFs<input type="file" multiple accept="application/pdf,.pdf" aria-label="Choose Zepto invoices"></label>
-    <p class="z-report" role="status"></p><div class="z-orders"></div>
-    <footer><p data-count></p><button class="primary" data-save hidden>Save matches</button>
-    <button class="pay-switch" data-bank-next>Paste bank messages</button></footer>`;
+    <p class="z-report" role="status"></p>
+    <div class="z-batch" hidden><b>Possible partial orders</b><p></p>
+      <button type="button" class="secondary">Select same-day payments</button></div>
+    <div class="z-orders"></div>
+    <footer><p data-count role="status"></p>
+      <label class="z-next"><input type="checkbox" data-next>Open bank messages after saving</label>
+      <button class="primary" data-save hidden>Save</button>
+      <button class="secondary" data-bank-next>Import bank messages</button></footer>`;
   const q=selector=>dialog.querySelector(selector);
   const report=q(".z-report"),list=q(".z-orders"),save=q("[data-save]"),input=q("input"),bank=q("[data-bank-next]");
+  const next=q("[data-next]");
   const files=[...pendingZepto],failed=[];
   let groups=[],selects=[],duplicates=0;
+  const batch=q(".z-batch");
+  next.onchange=update;
   function update(){
     const used=new Set();
     let conflict=false,waiting=0,skipped=0;
     selects.forEach((el,i)=>{
       const g=groups[i],match=g.candidates.find(c=>c.tx.id===el.value);
       const feedback=el.closest("article").querySelector(".z-match");
-      feedback.classList.toggle("exact",!!match && match.tx.date===g.date && Math.abs(match.diff)<=100);
+      feedback.classList.toggle("exact",!!match && g.target===el.value);
       if(match){
         if(used.has(el.value))conflict=true;
         used.add(el.value);
@@ -1826,18 +1886,32 @@ function showZepto(){
         feedback.textContent="Remove these PDFs from the waiting list. History stays unchanged.";
       }else{
         waiting++;
-        feedback.textContent=g.candidates.length?"Review the date and total before choosing a payment.":
-          "Waiting for a Zepto debit. Purchases with items or splits are protected.";
+        const suggested=g.suggestion;
+        feedback.textContent=suggested?
+          "Same-day payment "+fmt(suggested.tx.amount)+" is "+fmt(Math.abs(suggested.diff)/100)+(suggested.diff>0?" higher. Add missing PDFs":" lower. Check discounts")+" or choose that payment if correct.":
+          g.candidates.length?"No unique match selected. Only choose a payment if you recognise it.":
+          "No available Zepto payment. Existing items and splits stay protected.";
       }
     });
     q("[data-count]").textContent=conflict?"One payment cannot be used twice.":groups.length?
       used.size+" to match · "+waiting+" waiting"+(skipped?" · "+skipped+" removed":"")+" · No new debits":"";
+    const partial=groups.filter((g,i)=>!selects[i].value && g.suggestion?.diff>0 &&
+      g.suggestion.tx.bankFingerprint && !used.has(g.suggestion.tx.id));
+    batch.hidden=!partial.length;
+    batch.querySelector("p").textContent=partial.map(g=>g.date+" · "+fmt(g.total/100)+" of "+fmt(g.suggestion.tx.amount)).join("\n")+
+      "\nOnly select these together if the payments are correct. The difference stays unitemised.";
+    batch.querySelector("button").onclick=()=>{
+      for(const g of partial)selects[groups.indexOf(g)].value=g.suggestion.tx.id;
+      update();
+    };
     save.disabled=bank.disabled=conflict;
-    save.hidden=!groups.length;
-    save.textContent=used.size?"Save matches":"Save waiting list";
-    bank.textContent=groups.length?"Save & import bank messages":"Import bank messages";
+    save.hidden=!groups.length && !pendingZepto.length;
+    next.parentElement.hidden=!groups.length;
+    bank.hidden=!!groups.length;
+    save.textContent=next.checked?"Save & open bank messages":used.size?"Save matches"+(waiting?" & keep rest waiting":""):skipped?"Save changes":"Save for later";
   }
   function preview(){
+    const previous=new Map(groups.map((g,i)=>[g.key,{total:g.total,value:selects[i].value,auto:g.target}]));
     const plan=MoneyLensZepto.plan(original,files);
     groups=plan.groups;
     duplicates=plan.duplicates;
@@ -1857,6 +1931,10 @@ function showZepto(){
         </select></label><p class="z-match"></p></article>`;
     }).join("");
     selects=[...list.querySelectorAll("select")];
+    selects.forEach((el,i)=>{
+      const g=groups[i],old=previous.get(g.key);
+      if(old && old.total===g.total && old.auto===g.target && [...el.options].some(o=>o.value===old.value))el.value=old.value;
+    });
     list.onchange=update;
     update();
   }
@@ -1865,8 +1943,8 @@ function showZepto(){
     if(!chosen.length)return;
     input.value="";
     failed.length=0;
-    save.disabled=bank.disabled=input.disabled=true;
-    list.inert=true;
+    save.disabled=bank.disabled=next.disabled=input.disabled=true;
+    batch.inert=list.inert=true;
     for(const [i,file] of chosen.entries()){
       if(!dialog.open)return;
       report.textContent="Reading on device · "+(i+1)+" of "+chosen.length;
@@ -1877,24 +1955,24 @@ function showZepto(){
       }
     }
     if(!dialog.open)return;
-    list.inert=input.disabled=false;
+    batch.inert=list.inert=next.disabled=input.disabled=false;
     preview();
   };
   function commit(openBank){
     if(original!==state.transactions){report.textContent="History changed. Reopen invoices to review.";return;}
-    if(groups.length)try{
+    if(groups.length || pendingZepto.length)try{
       const result=MoneyLensZepto.apply(original,groups,selects.map(s=>s.value),inferCategoryWithConfidence);
       persistBrowserTransactions(result.transactions,result.pending);
       state.tab="orders";
       render();
       const heading=document.querySelector("#orders .page-subtitle");
-      heading.textContent=result.matched+" payments updated · "+result.pending.length+" PDFs waiting. No new debits.";
+      heading.textContent=result.matched+" matched · "+waitingLabel(result.pending)+" · No new debits.";
       window.scrollTo(0,0);
     }catch(error){report.textContent=error.message;return;}
     dialog.close();
-    if(openBank)showBankImport();
+    if(openBank)showBankImport(true);
   }
-  save.onclick=()=>commit(false);
+  save.onclick=()=>commit(next.checked);
   bank.onclick=()=>commit(true);
   q("[data-close]").onclick=()=>dialog.close();
   dialog.onclose=()=>dialog.remove();
@@ -1903,12 +1981,12 @@ function showZepto(){
   dialog.showModal();
 }
 
-function showBankImport() {
+function showBankImport(openPaste=false) {
   const dialog=document.createElement("dialog");
   dialog.className="bank-sheet";
   dialog.innerHTML='<div class="flex-title"><h2>Import bank alerts</h2><button class="secondary" data-close>Close</button></div>'+
     '<details class="sms-paste"><summary>Paste bank messages</summary><textarea aria-label="Bank messages" autocomplete="off" spellcheck="false" placeholder="Paste one or more ICICI Bank alerts"></textarea><button type="button" class="primary" data-read>Review messages</button></details>'+
-    '<p>ICICI alerts or encrypted transfers stay on this device. Text messages contain payments only. Add products to the saved payment in History.</p>'+
+    '<p>ICICI alerts or encrypted transfers stay on this device. Save once to match waiting Zepto invoices. Only confirmed payments are imported.</p>'+
     '<label class="secondary file-button">Choose .rtf or .txt file<input type="file" accept=".txt,.rtf,text/plain,text/rtf,application/rtf"></label>'+
     '<form hidden class="unlock-transfer"><label>Transfer passphrase<input type="password" autocomplete="off" required></label><button class="secondary">Unlock</button></form>'+
     '<p role="status"></p><div class="bank-list"></div><button class="primary" data-add hidden></button>';
@@ -1920,6 +1998,7 @@ function showBankImport() {
   dialog.showModal();
   const unlock=dialog.querySelector("form"), password=unlock.querySelector("input");
   const paste=dialog.querySelector(".sms-paste"), sms=paste.querySelector("textarea"), read=paste.querySelector("button");
+  if(openPaste===true){paste.open=true;sms.focus();}
   let encrypted;
   function startReading(){
     input.disabled=true;
@@ -1977,8 +2056,9 @@ function showBankImport() {
     } catch(error){info.textContent=error.message;}
     finally{input.disabled=read.disabled=false;input.value="";}
   };
-  function preview({rows,repeated}){
+  function preview({rows,repeated,acknowledgements=0}){
       if(!dialog.open)return;
+      if(!rows.length && acknowledgements){info.textContent="Card bill acknowledgements skipped. No new payment or income.";return;}
       if(!rows.length)throw Error("No supported confirmed transactions found. Check that the file contains ICICI Bank alerts.");
       const original=state.transactions;
       const review=MoneyLensBank.review(rows,original).filter(m=>!m.known);
@@ -1986,14 +2066,22 @@ function showBankImport() {
       const possible=review.filter(m=>m.possible).length;
       info.textContent=[(rows.length-credits-lite.length)+" debits",credits+" credits",
         lite.length?lite.length+" Lite totals ("+lite.reduce((s,t)=>s+t.liteSummaryCount,0)+" purchases)":null,
+        acknowledgements?acknowledgements+" card bill acknowledgement(s) skipped":null,
         repeated?repeated+" repeated in file":null,rows.length-review.length?(rows.length-review.length)+" already imported":null].filter(Boolean).join(" · ")+
         (possible?". "+possible+" possible matches left unchecked. Compare with History before adding.":"")+
         (review.length&&lite.length?" Lite totals count toward spending only. Linked purchases reduce the daily total.":"");
-      if(!review.length)return;
+      if(!review.length){
+        if(pendingZepto.length){
+          add.hidden=add.disabled=false;
+          add.textContent="Match waiting invoices";
+          add.onclick=()=>{dialog.close();showZepto();};
+        }
+        return;
+      }
       review.sort((a,b)=>Number(!!b.possible)-Number(!!a.possible)||b.row.date.localeCompare(a.row.date));
       list.innerHTML=review.map(({row,possible,attach},index)=>{
         if(!row.items.length)Object.assign(row,row.creditKind||row.liteSummaryCount?{category:"Other"}:merchantDefaults(row.merchant));
-        const line=row.creditKind||(row.liteSummaryCount?"Lite · "+row.liteSummaryCount+" payments":row.category==="Other"?"Uncategorised":row.subcategory||categoryMeta(row.category).name);
+        const line=row.cardRepayment?"Card repayment · excluded from spending":row.creditKind||(row.liteSummaryCount?"Lite · "+row.liteSummaryCount+" payments":row.category==="Other"?"Uncategorised":row.subcategory||categoryMeta(row.category).name);
         const mergeable=possible && row.items.length && !possible.items?.length && canRelabel(possible) && !possible.split;
         return `<div class="import-entry"><label><input type="checkbox" ${possible?"":"checked"}>
           <span>${esc(row.merchant)}<small>${esc(row.date+" · "+line)}</small>
@@ -2026,7 +2114,7 @@ function showBankImport() {
               items:row.items,receipt:row.receipt,category:target.categoryConfirmed?target.category:row.category});
           }else fresh.push(row);
         }
-        let linked=0,reviewInvoices=false;
+        let linked=0;
         try {
           const next=[...fresh,...original.map(t=>changes.get(t.id)||t)];
           if(pendingZepto.length){
@@ -2034,7 +2122,6 @@ function showBankImport() {
             const result=MoneyLensZepto.apply(next,groups,groups.map(g=>g.target),inferCategoryWithConfidence);
             persistBrowserTransactions(result.transactions,result.pending);
             linked=result.matched;
-            reviewInvoices=groups.some(g=>!g.target && g.candidates.length);
           }else persistBrowserTransactions(next);
         }
         catch(error){info.textContent=error.message;return;}
@@ -2043,7 +2130,7 @@ function showBankImport() {
         render();
         window.scrollTo(0,0);
         document.querySelector("#orders .page-subtitle").textContent=fresh.length+" added · "+changes.size+" updated."+(linked?" Matched "+linked+" Zepto orders.":"");
-        if(reviewInvoices)showZepto();
+        if(pendingZepto.length)document.querySelector("#orders .page-subtitle").textContent+=" "+waitingLabel(pendingZepto)+" in Zepto invoices.";
       };
   }
 }
@@ -2513,7 +2600,7 @@ function insights() {
       <div><i class="dot peach"></i> Spending<strong>${fmt(spend)}</strong></div></div>
       <p>${compared}</p>
       <details><summary>How these totals work</summary>
-        <p>Credits include ${fmt(refunds)} in refunds. Spending counts UPI Lite purchases when you use the wallet. Bank and other debits of ${fmt(bank)} include top-ups instead. Pending payments are excluded.</p>
+        <p>Credits include ${fmt(refunds)} in refunds. Spending counts UPI Lite purchases when you use the wallet. Bank and other debits of ${fmt(bank)} include top-ups and identified card repayments. Pending payments are excluded.</p>
         ${lines(credits)}</details>
     </section>
     <section class="card trend"><h2>Six months at a glance</h2>

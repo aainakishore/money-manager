@@ -48,7 +48,7 @@
       m=>[m[2],m[1],m[3],"UPI",m[4]]);
     match(/\bICICI Bank Acct X+\d+ debited for Rs\.? ([\d,]+(?:\.\d{1,2})?) on (\d{1,2}-[a-z]{3}-\d{2,4}); (.{1,90}?) credited\. UPI:\s*(\d+)/gi,
       m=>[m[2],m[1],m[3],"UPI",m[4]]);
-    match(/\bRs\.? ([\d,]+(?:\.\d{1,2})?) (?:successfully )?debited from ICICI Bank (?:Savings Account )?X+\d+ on (\d{1,2}-[a-z]{3}-\d{2,4}) towards (.{1,90}?) (?:via UPI AutoPay mandate\s*\. RRN:|for UPI Mandate AutoPay Retrieval Ref No\.)\s*(\d+)/gi,
+    match(/\bRs\.? ([\d,]+(?:\.\d{1,2})?) (?:successfully )?debited from ICICI Bank (?:Savings Account )?X+\d+ on (\d{1,2}-[a-z]{3}-\d{2,4}) towards (.{1,90}?) (?:via UPI AutoPay mandate\s*\. RRN:|for UPI Mandate AutoPay Retrieval Ref No\.|for UPI Mandate (?:MerchantMandate|UPI Mandate) with Ref No\.?)\s*(\d+)/gi,
       m=>[m[2],m[1],m[3],"AutoPay",m[4]]);
     match(/\bICICI Bank Account X+\d+ credited:\s*Rs\.? ([\d,]+(?:\.\d{1,2})?) on (\d{1,2}-[a-z]{3}-\d{2,4})\. Info (.{1,120}?)\. Available Balance/gi,m=>{
       const info=m[3], sender=/^NEFT-/i.test(info)?info.split("-").slice(2).join("-"):info.split("*")[1];
@@ -65,6 +65,10 @@
     });
     match(/\bcarried out (\d+) transactions? worth Rs\.? ([\d,]+(?:\.\d{1,2})?) using your UPI Lite Wallet\/s on (\d{1,2}-[a-z]{3}-\d{2,4})-ICICI Bank/gi,
       m=>[m[3],m[2],"UPI Lite","Lite",null,Number(m[1])]);
+    // A card bill acknowledgement describes the other side of a payment.
+    // It is neither income nor a second expense. Don't infer a link by amount alone.
+    const receipts=[...text.matchAll(/\bPayment of Rs\.?\s*([\d,]+(?:\.\d{1,2})?) has been received on your ICICI Bank Credit Card X+\d+ through Bharat Bill Payment System on (\d{1,2}-[a-z]{3}-\d{2,4})\b/gi)]
+      .map(m=>({amount:Number(m[1].replaceAll(",","")),date:dateOf(m[2])}));
     const seen=new Set(),rows=[];
     for(const {date,amount,merchant,kind,ref,count} of found.sort((a,b)=>a.index-b.index)){
       const fingerprint=await stamp(JSON.stringify([kind,date,amount,ref||merchant.toLowerCase(),count]));
@@ -74,7 +78,13 @@
       rows.push({id:crypto.randomUUID(),merchant,date,amount,source:"paymentNotification",items:[],
         bankFingerprint:fingerprint,bankChannel:kind,...(count?{liteSummaryCount:count,paymentApp:"UPI Lite summary · "+count}:{}),...(creditKind?{creditKind}:{})});
     }
-    return {rows,repeated:found.length-rows.length};
+    for(const row of rows){
+      if(row.bankChannel!=="AutoPay"||!/^CRED CCBP$/i.test(row.merchant))continue;
+      const same=t=>t.date===row.date && t.amount===row.amount;
+      if(receipts.filter(same).length===1 && rows.filter(t=>same(t)&&/^CRED CCBP$/i.test(t.merchant)).length===1)
+        row.cardRepayment=true;
+    }
+    return {rows,repeated:found.length-rows.length,acknowledgements:receipts.length};
   }
   function review(rows,existing) {
     const prior=new Map(existing.filter(t=>t.bankFingerprint).map(t=>[t.bankFingerprint,t]));

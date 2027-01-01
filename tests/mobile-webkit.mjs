@@ -223,7 +223,11 @@ try{
   await page.getByRole("button",{name:"Backup & restore"}).click();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),width+"px backup overflow");
   if(width===393){
-    await page.locator("[data-password]").fill("sample passphrase only");
+    await page.click("[data-generate]");
+    const generated=await page.locator("[data-password]").inputValue();
+    assert.equal(generated.length,39);
+    assert.ok(await page.locator("[data-backup]").isDisabled());
+    await page.check("[data-kept]");
     const download=page.waitForEvent("download",{timeout:12000});
     await page.locator("[data-backup]").click();
     await page.locator("[data-files] a").waitFor({timeout:5000});
@@ -233,11 +237,13 @@ try{
     const bytes=await readFile(await file.path());
     assert.equal(bytes.includes("Cab ride"),false);
     const before=await page.evaluate(()=>({...localStorage}));
+    assert.ok(!JSON.stringify(before).includes(generated));
+    assert.ok(!bytes.includes(generated));
     await page.evaluate(()=>{localStorage.removeItem("moneylens.transactions");localStorage.removeItem("moneylens.household.v1");});
     await page.reload();
     await page.locator('[data-tab="orders"]').click();
     await page.locator('#orders [data-tab="sources"]').click();
-    await page.locator("[data-password]").fill("sample passphrase only");
+    await page.locator("[data-unlock]").fill(generated);
     await page.locator("[data-file]").setInputFiles({name:file.suggestedFilename(),mimeType:"application/octet-stream",buffer:bytes});
     await page.locator("[data-preview]").click();
     await page.locator("[data-restore]").waitFor({timeout:5000});
@@ -380,11 +386,15 @@ try{
     await page.click('[data-tab="orders"]');
     await page.click('#orders [data-zepto]');
     const invoice=resolve("tests/fixtures/zepto-demo.pdf");
-    await page.locator('.zepto-sheet input').setInputFiles(invoice);
+    await page.locator('.zepto-sheet input[type=file]').setInputFiles(invoice);
     await page.locator('.z-orders article').waitFor({timeout:8000});
     assert.match(await page.locator(".basket").textContent(),/Test Rice 500 g/);
     assert.ok(await page.locator(".zepto-sheet").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    assert.ok(await page.locator('.zepto-sheet [data-bank-next]').isHidden());
+    await page.check('.zepto-sheet [data-next]');
     await page.click('.zepto-sheet [data-save]');
+    await page.locator('.bank-sheet .sms-paste textarea').waitFor();
+    await page.click('.bank-sheet [data-close]');
     await page.reload();
     await page.click('[data-tab="orders"]');
     assert.match(await page.locator('#orders [data-zepto]').textContent(),/1 waiting/);
@@ -397,9 +407,30 @@ try{
     await page.click('[data-tab="orders"]');
     assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem("moneylens.transactions")).transactions.filter(t=>t.zeptoOrder).map(t=>[t.amount,t.items.length,t.items[0].quantity,t.receipt.fees])),[[100,2,2,5]]);
     await page.click('#orders [data-zepto]');
-    await page.locator('.zepto-sheet input').setInputFiles(invoice);
+    await page.locator('.zepto-sheet input[type=file]').setInputFiles(invoice);
     await page.locator(".z-report").filter({hasText:"already included"}).waitFor({timeout:8000});
     assert.equal(await page.locator(".z-orders article").count(),0);
+
+    // Simulate a split order with a missing invoice. Batch selection is opt-in.
+    await page.evaluate(()=>{
+      const ledger=JSON.parse(localStorage.getItem("moneylens.transactions"));
+      const tx=ledger.transactions.find(t=>t.zeptoOrder);
+      delete tx.zeptoOrder;
+      delete tx.receipt;
+      tx.items=[];
+      tx.amount=175;
+      localStorage.setItem("moneylens.transactions",JSON.stringify(ledger));
+    });
+    await page.reload();
+    await page.click('[data-tab="orders"]');
+    await page.click('#orders [data-zepto]');
+    await page.locator('.zepto-sheet input[type=file]').setInputFiles(invoice);
+    await page.locator(".z-batch button").waitFor();
+    assert.equal(await page.locator(".z-orders select").inputValue(),"");
+    await page.click(".z-batch button");
+    assert.ok(await page.locator(".z-orders select").inputValue());
+    await page.click(".zepto-sheet [data-save]");
+    assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem("moneylens.transactions")).transactions.filter(t=>t.zeptoOrder).map(t=>[t.amount,t.items.length])),[[175,2]]);
   }
   console.log("WebKit layout and expense interactions passed at "+width+"px");
   await context.close();

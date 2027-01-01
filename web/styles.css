@@ -1290,3 +1290,25 @@ dialog.zepto-sheet {
 .zepto-sheet footer p {margin:6px 0 10px;font-size:13px}
 .zepto-sheet button:disabled {opacity:.55}
 @media (max-height:550px){.zepto-sheet footer {position:static}}
+
+.zepto-sheet footer [hidden],.backup-panel .key-confirm[hidden]{display:none}
+.zepto-sheet .z-next,.backup-panel .key-confirm {
+  display:flex;align-items:center;gap:10px;text-align:left;font-size:14px;line-height:1.4;
+  min-height:44px;cursor:pointer
+}
+.zepto-sheet .z-next input,.backup-panel .key-confirm input {
+  margin:0;width:20px;height:20px;min-height:0;accent-color:var(--teal);flex:none
+}
+.zepto-sheet .z-report {overflow-wrap:anywhere}
+.zepto-sheet .z-match.exact {font-weight:600}
+.zepto-sheet article:has(.exact){border-color:#397361}
+.backup-panel .key-actions {display:flex;flex-wrap:wrap;gap:8px}
+.backup-panel .key-actions button {flex:1 0 auto;max-width:100%;min-height:44px}
+.backup-panel [data-password] {font-family:ui-monospace,monospace}
+.backup-panel [data-backup]:disabled{opacity:.55}
+@media(max-width:530px){.backup-panel [data-generate]{flex-basis:100%}}
+
+.zepto-sheet .z-batch {padding:14px;border:1px solid #70553c;border-radius:14px;background:#ffbf7510}
+.zepto-sheet .z-batch b {color:#ffcf98}
+.zepto-sheet .z-batch p {white-space:pre-line;font-variant-numeric:tabular-nums}
+.zepto-sheet .z-batch button {width:100%}

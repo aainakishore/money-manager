@@ -333,3 +333,56 @@ test("Zepto matching requires uniqueness and leaves protected purchases alone",(
   assert.equal(zepto.plan([legacy],[part]).duplicates,1);
   assert.throws(()=>zepto.plan([],[{...part,total:999}]),/Incomplete/);
 });
+
+test("mandate, bill receipt and card spend stay distinct from income and repeated notifications",async()=>{
+  const mandate="Rs 321.45 debited from ICICI Bank Savings Account XX000 on 02-Feb-26 towards CRED CCBP for UPI Mandate MerchantMandate with Ref No. 00001001.";
+  const ack="Payment of Rs 321.45 has been received on your ICICI Bank Credit Card XX0000 through Bharat Bill Payment System on 02-FEB-26.";
+  const second="ICICI Bank Savings Account XX000 is debited for Rs 321.45 on 04-Feb-26 at 14:00:00 for payment to Demo merchant from UPI App. UPI Ref. No.: 00001002.";
+  const card="INR 1,000.90 spent using ICICI Bank Card XX0000 on 06-Feb-26 on DEMO STORE. Avl Limit: INR 2,91,134.23.";
+  const other=mandate.replace("CRED CCBP","Demo subscription").replace("MerchantMandate","UPI Mandate").replace("00001001","00001003");
+  const {rows,repeated,acknowledgements}=await ctx.MoneyLensBank.read([mandate,ack,second,card,other,card].join(" "));
+  assert.equal(repeated,1);
+  assert.equal(acknowledgements,1);
+  assert.equal(rows.length,4);
+  assert.equal(rows.filter(t=>t.creditKind).length,0);
+  assert.equal(rows.filter(t=>t.cardRepayment).length,1);
+  assert.equal(rows[0].cardRepayment,true);
+  const report=ctx.monthReport(rows,"2026-02");
+  assert.equal(report.bank,1965.25);
+  assert.equal(report.spend,1643.8);
+  assert.doesNotMatch(JSON.stringify(rows),/Avl Limit|00001002|XX000|291134/);
+  assert.equal((await ctx.MoneyLensBank.read(ack)).rows.length,0);
+  assert.equal((await ctx.MoneyLensBank.read(mandate+" "+ack.replace("02-FEB","03-FEB"))).rows[0].cardRepayment,undefined);
+  assert.ok(ctx.MoneyLensBank.review(rows,rows).every(r=>r.known));
+});
+
+test("bank matches allow modest reductions only for unique orders and protect reserved debits",()=>{
+  const t={...debit,amount:98.05,bankFingerprint:"a".repeat(64)};
+  const choose=(payment,parts=[part])=>zepto.plan([payment],parts).groups[0].target;
+  assert.equal(choose(t),t.id);
+  assert.equal(choose({...t,amount:97}),undefined);
+  assert.equal(choose({...t,amount:102}),undefined);
+  assert.equal(choose({...t,bankFingerprint:null}),undefined);
+  assert.equal(choose(t,[{...part,order:"SAMPLE999B"}]),undefined);
+  assert.equal(choose({...t,merchant:"NotZepto"}),undefined);
+  const other={...part,number:"DEMO04",order:"DEMO444A",group:part.date+"|DEMO444",total:11000,subtotal:10500,items:[{name:"Beans",price:105,quantity:1}]};
+  const plan=zepto.plan([t,{...t,id:"two",amount:170}],[part,other]);
+  assert.equal(plan.groups[1].candidates.length,1);
+  assert.equal(plan.groups[1].suggestion.tx.id,"two");
+  assert.equal(plan.groups[1].target,undefined);
+  const result=zepto.apply([t],[plan.groups[0]],[t.id],hint);
+  assert.equal(result.transactions[0].amount,98.05);
+  assert.equal(result.transactions[0].receipt.warnings.length,1);
+});
+
+test("generated backup keys are distinct and restore a waiting invoice without storing the key",async()=>{
+ const key=ctx.generateBackupPassphrase();
+ assert.match(key,/^(?:[A-HJ-NP-Z2-9]{4}-){7}[A-HJ-NP-Z2-9]{4}$/);
+ assert.notEqual(key,ctx.generateBackupPassphrase());
+ const data=ctx.backupSnapshot();
+ data.transactions=JSON.stringify({format:"moneylens-local-1",transactions:[],records:[],pendingZepto:[part]});
+ const bytes=new Uint8Array(await (await ctx.sealBackup(data,key)).arrayBuffer());
+ assert.equal(Buffer.from(bytes).includes(key),false);
+ assert.equal((await ctx.openBackup(bytes,key)).data.transactions,data.transactions);
+ assert.ok(!JSON.stringify([...storage]).includes(key));
+});
