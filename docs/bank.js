@@ -94,6 +94,26 @@
     return rows.map(row=>{
       const exact=prior.get(row.bankFingerprint)||ids.get(row.id.toLowerCase());
       if(exact){
+        // A prior import may have had just one part of the order. Only fill
+        // the missing lines for the same bank payment with matching invoices.
+        if(row.receipt?.adapter==="Zepto" && exact.receipt?.adapter==="Zepto" &&
+          exact.bankFingerprint===row.bankFingerprint && exact.date===row.date && exact.amount===row.amount &&
+          !exact.split && !exact.upiPending && !exact.creditKind && !exact.liteFundingID &&
+          exact.items?.length && row.items?.length>exact.items.length){
+          const ids=(r)=>String(r.invoiceNumber||"").split(",").map(id=>id.trim()).filter(Boolean);
+          const old=ids(exact.receipt),incoming=ids(row.receipt);
+          if(old.length && old.every(id=>incoming.includes(id))){
+            const missing=[...row.items];
+            const covered=exact.items.every(item=>{
+              const i=missing.findIndex(next=>item.quantity===next.quantity && item.price===next.price &&
+                item.name.toLowerCase().trim()===next.name.toLowerCase().trim());
+              if(i<0)return false;
+              missing.splice(i,1);
+              return true;
+            });
+            if(covered)return {row:{...row,items:[...exact.items,...missing]},attach:exact};
+          }
+        }
         if(row.items?.length && !exact.items?.length && !exact.split && !exact.creditKind && !exact.upiPending &&
           !exact.liteTopUp && !exact.liteFundingID && !exact.liteSummaryCount && exact.date===row.date &&
           Math.round(exact.amount*100)===Math.round(row.amount*100))return {row,attach:exact};

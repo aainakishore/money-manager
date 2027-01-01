@@ -155,7 +155,7 @@ Open [MoneyLens web](https://aainakishore.github.io/money-manager/) in your brow
 
 Each browser profile, origin and installed web app can have separate storage. Do not assume your Safari browser data is available in the Dock app or native app. Make a full backup from the installed app before changing profiles or clearing website data. Browser storage is unencrypted, so use a trusted personal device.
 
-On the web, open **Add** to enter expenses, credits and UPI Lite top-ups. Optional item rows support price comparisons. Previously saved receipts and draft entries remain available. Scan and Pay attempts to open a fixed-amount code immediately. For other codes, enter the amount and tap the payment link. If your payment app did not open, reuse the same link or choose another app. Check the result there before marking the pending entry paid in History.
+On the web, open **Add** to enter expenses, credits and UPI Lite top-ups. Optional item rows support price comparisons. Previously saved receipts and draft entries remain available. Scan and Pay opens a fixed-amount QR once. For other codes enter the amount and tap the payment link. MoneyLens cannot check the payment provider’s final status. Check your UPI app history, including UPI Lite. If the status is unclear, keep the entry pending. After success choose the applicable Lite top-up in History if needed and tap **Confirmed paid**. For a confirmed failure with no debit choose **Failed or never sent**. Request a fresh QR for a time-sensitive ticket. MoneyLens blocks repeat pending attempts and no longer offers a saved payment link.
 
 [Apple: iPhone web apps](https://support.apple.com/guide/iphone/iphea86e5236/ios) · [Apple: Safari web apps on Mac](https://support.apple.com/en-in/104996).
 

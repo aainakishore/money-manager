@@ -28,13 +28,10 @@ try{
     // Capture external navigation, while exercising the actual decoder and payment logic.
     await page.route("**/app.js?*",async route=>{
       const source=await readFile(resolve(root,"app.js"),"utf8");
-      await route.fulfill({contentType:"text/javascript",body:source.replace("window.location.assign(launch.href)","window.testHandoffs.push(launch.href)")});
+      await route.fulfill({contentType:"text/javascript",body:source.replace("window.location.assign(destination)","window.testHandoffs.push(destination)")});
     });
     await page.addInitScript(()=>{
       window.testHandoffs=[];
-      document.addEventListener("click",e=>{
-        if(e.target.closest("[data-handoff]")){e.preventDefault();window.testHandoffs.push(e.target.href);}
-      },true);
     });
   }
   await page.goto("http://127.0.0.1:"+server.address().port);
@@ -146,7 +143,7 @@ try{
     page.once("dialog",dialog=>dialog.accept());
     await page.locator("[data-pay-discard]").click();
     await page.locator('[data-tab="dashboard"]').click();
-    await page.evaluate(()=>window.testHandoffs=[]);
+    await page.evaluate(()=>{window.testHandoffs=[];sessionStorage.clear();});
   }
   if(width===393){
     await page.locator("#dashboard [data-scan-pay]").click();
@@ -159,19 +156,22 @@ try{
     assert.equal(intent.searchParams.get("pa"),"example@bank");
     assert.equal(intent.searchParams.get("am"),"128.50");
     assert.ok(await page.locator("[data-capture]").isHidden());
-    await page.locator("[data-handoff]").click();
-    assert.deepEqual(await page.evaluate(()=>window.testHandoffs),[first[0],first[0]]);
+    assert.ok(await page.locator("[data-handoff]").isHidden());
+    await page.locator("[data-handoff]").evaluate(el=>el.click());
+    assert.equal(await page.evaluate(()=>window.testHandoffs.length),1);
     await page.locator("[data-finish]").click();
     await page.locator("#orders.active").waitFor();
-    assert.equal(await page.locator("[data-pay-retry]").count(),1);
+    assert.equal(await page.locator("[data-pay-retry]").count(),0);
     assert.equal(await page.locator("#orderTotal").textContent(),"₹2,123.45");
     await page.reload();
-    await page.locator('[data-tab="orders"]').click();
-    await page.locator("[data-pay-retry]").click();
-    assert.equal(await page.locator("[data-handoff]").getAttribute("href"),first[0]);
-    await page.locator("[data-switch-pay]").click();
-    assert.match(await page.locator("[data-handoff]").getAttribute("href"),/^upi:\/\/pay/);
+    await page.click('[data-tab="dashboard"]');
+    await page.click("#dashboard [data-scan-pay]");
+    await page.locator("[data-qr-file]").setInputFiles(resolve("tests/fixtures/upi-test-qr.svg"));
+    await page.locator("[data-finish]").waitFor({timeout:5000});
+    assert.equal(await page.evaluate(()=>window.testHandoffs.length),0);
     await page.locator("[data-finish]").click();
+    await page.locator("#orders.active").waitFor();
+    assert.equal(await page.locator("[data-pay-confirm]").count(),1);
     page.once("dialog",dialog=>dialog.accept());
     await page.locator("[data-pay-discard]").click();
     await page.locator('[data-tab="dashboard"]').click();
@@ -199,6 +199,24 @@ try{
     await page.click("[data-finish]");
     page.once("dialog",dialog=>dialog.accept());
     await page.locator("[data-pay-discard]").click();
+    await page.locator('[data-tab="dashboard"]').click();
+    await page.click("#dashboard [data-scan-pay]");
+    await page.locator("[data-qr-camera]").setInputFiles({
+      name:"expired.png",mimeType:"image/png",buffer:Buffer.from(await image.arrayBuffer())
+    });
+    await page.locator("[data-pay-status]").filter({hasText:"new QR"}).waitFor({timeout:6000});
+    assert.equal(await page.evaluate(()=>window.testHandoffs.length),1);
+    await page.click("[data-pay-close]");
+    await page.click("#dashboard [data-scan-pay]");
+    await page.fill("[data-pay-input]","demo-lite@bank");
+    await page.fill("[data-pay-amount]","15");
+    await page.click("[data-handoff]");
+    await page.click("[data-finish]");
+    await page.locator(".pending-review [data-lite-funding]").selectOption({index:1});
+    page.once("dialog",dialog=>dialog.accept());
+    await page.click("[data-pay-confirm]");
+    assert.equal(await page.locator("#orderTotal").textContent(),"₹2,123.45");
+    assert.equal(await page.locator(".pending-review").count(),0);
     await page.locator('[data-tab="dashboard"]').click();
   }
   await page.getByRole("button",{name:"Household plan"}).click();
@@ -295,7 +313,7 @@ try{
   await page.locator(".tool-back").click();
   await page.getByRole("button",{name:"Spending coach"}).click();
   await page.getByRole("button",{name:"This month",exact:true}).click();
-  assert.match(await page.locator("[data-answer]").textContent(),/₹300/);
+  assert.match(await page.locator("[data-answer]").textContent(),width===393?/₹315/:/₹300/);
   await page.locator(".tool-back").click();
   await page.getByRole("button",{name:"Portfolio",exact:true}).click();
   await page.locator('#toolContent [name="name"]').fill("Test fund");

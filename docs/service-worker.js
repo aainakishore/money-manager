@@ -1,4 +1,4 @@
-const CACHE_NAME = "money-lens-c5e06d7d35c7";
+const CACHE_NAME = "money-lens-e19aaac38206";
 const ASSETS = [
   "./index.html", "./vendor/jsQR.js", "./vendor/pdf.js", "./vendor/pdf.worker.js", "./vendor/zxing.js", "./vendor/zxing_reader.wasm", "./manifest.webmanifest",
   "./icons/icon-192.png", "./icons/icon-512.png",

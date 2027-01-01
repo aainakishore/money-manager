@@ -1312,3 +1312,12 @@ dialog.zepto-sheet {
 .zepto-sheet .z-batch b {color:#ffcf98}
 .zepto-sheet .z-batch p {white-space:pre-line;font-variant-numeric:tabular-nums}
 .zepto-sheet .z-batch button {width:100%}
+
+.pending-review {padding:14px;border-radius:14px;background:var(--card-strong);margin:8px 0 16px}
+.pending-review p {margin:0 0 10px;color:var(--muted);font-size:14px;line-height:1.45}
+.pending-review label {font-size:13px}
+.pending-review select {display:block;width:100%;max-width:100%;min-height:44px;background:var(--screen);color:inherit;border:1px solid var(--border);border-radius:10px;font-size:16px;margin:6px 0 12px}
+.pending-review .actions {display:flex;flex-wrap:wrap;gap:8px}
+.pending-review button {flex:1 1 145px}
+.pending-review [data-pay-confirm] {color:var(--teal)}
+.upi-dialog [data-payee] {overflow-wrap:anywhere}

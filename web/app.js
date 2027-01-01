@@ -935,7 +935,7 @@ function transactionRow(tx, showDelete = false) {
       (status||!chip?'<span class="tx-category">'+esc(status||(review?"Uncategorised":label))+'</span>':"")+chip+
       '<span class="tx-date">'+esc(date+(detail?" · "+detail:""))+'</span></div>'+
     '<div class="tx-amount">'+(tx.creditKind?"+":tx.liteFundingID||tx.liteSummaryCount||tx.upiPending?"":"−")+fmt(tx.amount)+'</div>'+
-    (showDelete?'<button data-delete="'+esc(tx.id)+'" aria-label="Delete transaction" class="tx-delete">×</button>':"")+
+    (showDelete&&!tx.upiPending?'<button data-delete="'+esc(tx.id)+'" aria-label="Delete transaction" class="tx-delete">×</button>':"")+
     '</div>';
 }
 
@@ -1299,11 +1299,36 @@ function liteTopUpEditor(tx, mode) {
 
 function pendingPaymentActions(tx) {
   if (!tx.upiPending) return "";
-  return `<div class="actions">
-    ${tx.upiRequest ? `<button class="secondary" data-pay-retry="${esc(tx.id)}">Reopen payment</button>` : ""}
-    <button class="secondary" data-pay-confirm="${esc(tx.id)}">Mark paid</button>
-    <button class="secondary" data-pay-discard="${esc(tx.id)}">Discard pending</button>
-  </div>`;
+  return `<div class="pending-review">
+    <p>Check ${esc(tx.paymentApp||"your UPI app")} history, including UPI Lite. If it’s processing or you’re unsure, leave this pending.</p>
+    ${liteFundingField(tx)}
+    <div class="actions">
+      <button class="secondary" data-pay-confirm="${esc(tx.id)}">Confirmed paid</button>
+      <button class="secondary" data-pay-discard="${esc(tx.id)}">Failed or never sent</button>
+    </div></div>`;
+}
+
+// Older versions stored a reusable URL. Read its reference for duplicate
+// checks but never navigate to it. A new attempt always starts from a new scan.
+function paymentReference(tx){
+  return tx.upiReference || (tx.upiRequest && parsePaymentQR(tx.upiRequest)?.query.get("tr")) || "";
+}
+function paymentConflict(rows,payment,amount,now=Date.now()){
+  const reference=payment.query.get("tr");
+  const address=payment.address.toLowerCase();
+  const name=payment.name.trim().toLowerCase();
+  for(const tx of rows){
+    if(tx.creditKind||tx.liteTopUp||tx.liteSummaryCount)continue;
+    const sameRecipient=[tx.merchantRef,tx.merchant].some(v=>v?.toLowerCase()===address);
+    const sameName=tx.merchant?.trim().toLowerCase()===name;
+    if(reference && reference===paymentReference(tx) && (sameRecipient||sameName))
+      return {tx,reason:"reference"};
+    if(Math.round(tx.amount*100)!==Math.round(amount*100))continue;
+    const recent=now-tx.upiStartedAt<300000;
+    if(tx.upiPending && (sameRecipient||sameName||recent))return {tx,reason:"pending"};
+    if(!tx.upiPending && recent && (sameRecipient||sameName))return {tx,reason:"recent"};
+  }
+  return null;
 }
 
 // Bharat QR is an EMV merchant-presented payload, not a URI. Parse only
@@ -1394,14 +1419,15 @@ function paymentHandoff(payment, amount, app) {
   if (!payment || !validMoney(amount) || amount <= 0 ||
       (payment.amount !== null && payment.amount !== amount)) return null;
   const scheme = app === "gpay" ? "gpay://upi/pay" : "upi://pay";
-  if (payment.query.has("sign")) {
+  // Do not re-encode merchant references, signatures or invoice URLs.
+  if (payment.originalQuery && (payment.query.has("sign") || payment.amount !== null)) {
     return scheme + payment.originalQuery;
   }
   const query = new URLSearchParams(payment.query);
   if (payment.amount === null) query.set("am",amount.toFixed(2));
   if (!query.get("pn")?.trim()) query.set("pn",payment.address);
   if (!query.has("cu")) query.set("cu","INR");
-  if (!query.get("tr")) query.set("tr",uid().replaceAll("-",""));
+  if (!payment.originalQuery && !query.get("tr")) query.set("tr",uid().replaceAll("-",""));
   return scheme + "?" + query.toString().replaceAll("+","%20");
 }
 
@@ -1421,8 +1447,7 @@ function getDenseReader() {
   return denseReader;
 }
 
-function showScanPay(retry) {
-  const previous = retry?.upiPending ? retry : null;
+function showScanPay() {
   const dialog = document.createElement("dialog");
   dialog.className = "expense-editor upi-dialog";
   dialog.innerHTML = `<div class="flex-title"><h2>Scan and Pay</h2><button type="button" class="secondary" data-pay-close>Close</button></div>
@@ -1454,41 +1479,61 @@ function showScanPay(retry) {
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d", {willReadFrequently:true});
   const status = message => { field("pay-status").textContent = message; };
-  let stream, timer, scanRequest = 0, payment, pending = previous;
+  let stream, timer, scanRequest = 0, payment, pending;
   const launch = field("handoff"), amountInput = field("pay-amount");
-  let app = previous && previous.paymentApp!=="Google Pay" ? "upi" : "gpay";
+  let app = "gpay";
   const appName = () => app === "gpay" ? "Google Pay" : "UPI app";
   function refreshLink() {
     const url = paymentHandoff(payment, parseRupees(amountInput.value), app);
     field("switch-pay").hidden = !payment;
     field("switch-pay").textContent = app==="gpay" ? "Use another UPI app" : "Use Google Pay";
-    launch.textContent = (pending ? "Reopen " : "Open ") + appName();
+    launch.textContent = "Open " + appName();
     if (url) launch.href = url;
     else launch.removeAttribute("href");
     launch.setAttribute("aria-disabled",String(!url));
     field("copy").hidden = !payment;
   }
-  // Keep a genuine, user-tappable link if iOS denies a camera-triggered navigation.
-  function rememberPayment() {
-    if (!launch.hasAttribute("href") || !payment) return false;
-    if (!pending) {
-      const tx = {id:uid(),...merchantDefaults(payment.name,payment.address),date:localDate(),amount:parseRupees(amountInput.value),
-        items:[],source:"upiDeepLink",paymentApp:appName(),
-        upiPending:true,upiRequest:"upi://pay" + new URL(launch.href).search};
-      try { persistBrowserTransactions([tx,...state.transactions]); }
-      catch (error) { status("Could not save the pending entry. " + error.message); return false; }
-      pending = tx;
-      payment = parsePaymentQR(tx.upiRequest);
-    }
+  function lockAttempt(tx,message) {
     stopCamera();
-    field("capture").hidden = true;
-    amountInput.readOnly = true;
-    field("finish").hidden = false;
-    refreshLink();
-    status("Pending · Check your payment app before trying again. If it didn’t open, tap the link or switch apps. Mark paid only after success.");
-    return true;
+    pending=tx;
+    launch.removeAttribute("href");
+    launch.setAttribute("aria-disabled","true");
+    field("capture").hidden=field("switch-pay").hidden=field("copy").hidden=true;
+    amountInput.readOnly=true;
+    field("finish").hidden=false;
+    field("finish").textContent="Check in History";
+    status(message);
   }
-  launch.onclick = event => { if (!rememberPayment()) event.preventDefault(); };
+  function submitPayment(){
+    if(pending || !launch.hasAttribute("href") || !payment || document.hidden || !dialog.open)return;
+    const amount=parseRupees(amountInput.value);
+    const conflict=paymentConflict(state.transactions,payment,amount);
+    if(conflict){
+      const {tx,reason}=conflict;
+      if(reason!=="recent"){
+        lockAttempt(tx,reason==="reference"?"This payment reference was already used. Check your payment history before requesting a fresh QR.":
+          "A similar payment is still pending. Check your payment app before paying again.");
+        return;
+      }
+      if(!confirm("You recently recorded this payment as successful. Have you checked your UPI history and confirmed this is a separate purchase?"))return;
+    }
+    const reference=payment.query.get("tr")||undefined;
+    if(reference && reference===sessionStorage.getItem("moneylens.closed-upi-reference")){
+      status("This request was closed. Ask for a new QR and check your UPI history first.");
+      launch.removeAttribute("href");
+      launch.setAttribute("aria-disabled","true");
+      return;
+    }
+    const tx={id:uid(),...merchantDefaults(payment.name,payment.address),date:localDate(),amount,
+      items:[],source:"upiDeepLink",paymentApp:appName(),upiPending:true,upiStartedAt:Date.now(),upiReference:reference};
+    const destination=launch.href;
+    try { persistBrowserTransactions([tx,...state.transactions]); }
+    catch(error){status("Payment not opened. "+error.message);return;}
+    lockAttempt(tx,"Check "+appName()+" history, including UPI Lite, before paying again. If the request failed without a debit, ask for a fresh QR.");
+    try { window.location.assign(destination); }
+    catch { status("Couldn’t open the payment app. Check payment history first. If nothing was sent, close the attempt in History and scan a fresh QR."); }
+  }
+  launch.onclick=event=>{event.preventDefault();submitPayment();};
   field("finish").onclick = () => dialog.close();
   field("copy").onclick = async () => {
     try { await navigator.clipboard.writeText(payment.address); status("UPI ID copied. Check the recipient in your payment app."); }
@@ -1529,8 +1574,12 @@ function showScanPay(retry) {
       return code?.text;
     };
     const result=await read(pixels(source,width,height,1920));
-    if (result || !active(request) || Math.max(width,height)<=1920) return result;
-    return read(pixels(source,width,height,1536,true));
+    if (result || !active(request)) return result;
+    const side=Math.min(1536,Math.round(Math.min(width,height)*0.8));
+    if(side<240)return;
+    // Centre crop avoids glare and background noise around ticket displays.
+    const centre=pixels(source,width,height,side,true);
+    return read(centre);
   }
   function updatePreview() {
     payment = parsePaymentQR(field("pay-input").value);
@@ -1554,9 +1603,7 @@ function showScanPay(retry) {
     stopCamera();
     field("capture").hidden = true;
     if (payment.amount) {
-      if (rememberPayment()) {
-        try { window.location.assign(launch.href); } catch { /* The retry link remains available. */ }
-      }
+      submitPayment();
     } else {
       if (payment.query.has("sign")) status("Enter the amount for your record and again in the payment app. The signed QR stays unchanged.");
       amountInput.focus();
@@ -1569,6 +1616,7 @@ function showScanPay(retry) {
     field("camera").disabled=true;
     const request = scanRequest;
     status("Opening camera…");
+    getDenseReader().catch(()=>{});
     try {
       const camera = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}},audio:false});
       if (request !== scanRequest || !dialog.open || document.hidden) { camera.getTracks().forEach(track => track.stop()); return; }
@@ -1579,7 +1627,7 @@ function showScanPay(retry) {
       video.hidden = false;
       await video.play();
       if (request !== scanRequest) return;
-      status("Point the camera at a UPI QR code.");
+      status("Centre the entire QR. For dense metro codes, move closer and avoid screen glare.");
       // Only one frame in flight. An old result cannot launch after closing,
       // backgrounding or switching to a different scan.
       async function scanFrame() {
@@ -1631,20 +1679,10 @@ function showScanPay(retry) {
     dialog.remove();
     if (pending) {
       if(state.tab==="orders")render();else navigate("orders");
-      document.querySelector('[data-pay-confirm="'+pending.id+'"]')?.scrollIntoView({block:"center"});
+      document.querySelector('[data-tx-id="'+pending.id+'"]')?.scrollIntoView({block:"center"});
     }
   };
   refreshLink();
-  if (previous) {
-    field("pay-input").value = previous.upiRequest;
-    field("capture").hidden = true;
-    updatePreview();
-    amountInput.value = previous.amount;
-    amountInput.readOnly = true;
-    field("finish").hidden = false;
-    refreshLink();
-    status("Check whether this payment already succeeded before reopening.");
-  }
   dialog.showModal();
 }
 
@@ -2111,7 +2149,7 @@ function showBankImport(openPaste=false) {
           const target=attach||(decision?.value==="link"&&possible);
           if(target){
             changes.set(target.id,{...target,bankFingerprint:row.bankFingerprint,bankChannel:row.bankChannel,
-              items:row.items,receipt:row.receipt,category:target.categoryConfirmed?target.category:row.category});
+              items:row.items,receipt:row.receipt,zeptoOrder:row.zeptoOrder,category:target.categoryConfirmed?target.category:row.category});
           }else fresh.push(row);
         }
         let linked=0;
@@ -2689,16 +2727,22 @@ function bindEvents() {
     if(tx)showMerchantEditor(tx);
   });
   document.querySelectorAll("[data-scan-pay]").forEach(button => button.onclick = showScanPay);
-  document.querySelectorAll("[data-pay-retry]").forEach(btn => btn.onclick=()=>showScanPay(state.transactions.find(tx=>tx.id===btn.dataset.payRetry)));
   for (const [selector,discard] of [["[data-pay-confirm]",false],["[data-pay-discard]",true]]) {
     document.querySelectorAll(selector).forEach(button => {
       button.onclick = () => {
         const id = discard ? button.dataset.payDiscard : button.dataset.payConfirm;
-        if (!state.transactions.some(tx => tx.id === id && tx.upiPending)) return;
-        if (!confirm(discard ? "Discard this pending entry?" : "Did your UPI app show that this payment succeeded?")) return;
+        const attempt=state.transactions.find(tx=>tx.id===id && tx.upiPending);
+        if(!attempt)return;
+        const funding=button.closest(".pending-review").querySelector("[data-lite-funding]")?.value;
+        if (!confirm(discard ? "Have you checked that this attempt failed or was never sent, with no debit from your bank or UPI Lite? Leave it pending if unsure." :
+          "Does your payment history show a successful payment of "+fmt(attempt.amount)+" to "+attempt.merchant+"?")) return;
         const next = discard ? state.transactions.filter(tx => tx.id !== id) :
-          state.transactions.map(tx => tx.id === id ? {...tx,upiPending:false,upiRequest:undefined} : tx);
-        try { persistBrowserTransactions(next); render(); }
+          state.transactions.map(tx => tx.id === id ? {...tx,upiPending:false,upiRequest:undefined,
+            upiReference:paymentReference(tx)||undefined,liteFundingID:funding||null} : tx);
+        try {
+          if(discard && paymentReference(attempt))sessionStorage.setItem("moneylens.closed-upi-reference",paymentReference(attempt));
+          persistBrowserTransactions(next);render();
+        }
         catch (error) { alert(error.message); }
       };
     });

@@ -386,3 +386,29 @@ test("generated backup keys are distinct and restore a waiting invoice without s
  assert.equal((await ctx.openBackup(bytes,key)).data.transactions,data.transactions);
  assert.ok(!JSON.stringify([...storage]).includes(key));
 });
+
+test("one-time handoffs keep merchant encoding and guard repeat attempts",()=>{
+ const uri="upi://pay?pa=ticket@bank&pn=Metro%20Station&am=18.00&tr=ticket001&url=https%3A%2F%2Fexample.org%2Fa%2Bb";
+ const payment=ctx.parsePaymentQR(uri);
+ assert.equal(ctx.paymentHandoff(payment,18,"gpay"),uri.replace("upi://pay","gpay://upi/pay"));
+ const tx={amount:18,merchantRef:"ticket@bank",merchant:"Metro Station",upiPending:true,upiStartedAt:1000};
+ assert.equal(ctx.paymentConflict([tx],payment,18,1200).reason,"pending");
+ const rotated=ctx.parsePaymentQR("upi://pay?pa=gate2@bank&pn=Metro%20Station&am=18");
+ assert.equal(ctx.paymentConflict([tx],rotated,18,1400).reason,"pending");
+ assert.equal(ctx.paymentConflict([{...tx,upiRequest:uri}],payment,18,500000).reason,"reference");
+ const paid={...tx,upiPending:false};
+ assert.equal(ctx.paymentConflict([paid],payment,18,2000).reason,"recent");
+ assert.equal(ctx.paymentConflict([paid],payment,18,500000),null);
+ assert.equal(ctx.paymentConflict([{...paid,upiReference:"ticket001"}],payment,18,500000).reason,"reference");
+ assert.equal(ctx.paymentConflict([tx],payment,25,2000),null);
+});
+
+test("itemised transfer completes a partial receipt only for verified matching lines",()=>{
+ const existing={...debit,bankFingerprint:"a".repeat(64),items:part.items,receipt:{adapter:"Zepto",invoiceNumber:"ONE"}};
+ const incoming={...existing,id:"other",items:[...part.items,{name:"Flour",quantity:1,price:5}],receipt:{adapter:"Zepto",invoiceNumber:"ONE, TWO"}};
+ const check=(t)=>ctx.MoneyLensBank.review([incoming],[t])[0];
+ assert.equal(check(existing).attach,existing);
+ assert.ok(check({...existing,split:{}}).known);
+ assert.ok(check({...existing,items:[{...part.items[0],name:"edited"}]}).known);
+ assert.ok(check({...existing,items:incoming.items}).known);
+});
