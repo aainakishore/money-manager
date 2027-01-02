@@ -170,6 +170,22 @@ You can also start with PDFs and choose **Save for later**. Check **Open bank me
 
 PDFs are read on the device. MoneyLens saves the extracted invoice details locally and includes them in full web backups. Keep your original files separately.
 
+### Log the same purchase again
+
+In **History**, tap **Log again** on a completed purchase. The new draft starts with today's date and local time. Change the time, merchant, amount, category or items, then save. This records an expense without sending money. It leaves the previous receipt, bank reference, payment request and split on the original. For UPI Lite purchases choose the correct top-up under **Paid from** so the new entry does not count as a second bank debit.
+
+### Match Amazon India PDFs
+
+Open **History → Amazon invoices → Choose PDFs**. Pick one complete order summary per order, including all orders billed together. MoneyLens reads supported text PDFs, single-page tax invoices with an item table and the single-page image summary layout. The image reader downloads from the app on first use. Each file must be at most 12 MB. The PDF and extracted text are processed on device.
+
+**Save matches** attaches items to a single existing debit when the same-day combination is unique and the total matches to the paise. Order numbers prevent repeat uploads. A partial shipment or a second invoice for the same order needs a consolidated summary. If a match is unclear, select a payment within one day for each order, or leave orders waiting. The selected group must still equal the payment. Automatic grouping considers up to 16 eligible orders per payment. Existing item lists and splits are protected.
+
+With PDFs first, use **Save for later** and import the bank messages. Waiting orders are included in the full encrypted web backup. PDFs alone never add a debit. Keep the original files for any unreadable or unsupported formats.
+
+### Privacy on the web
+
+**More → Security** controls the screen cover on app switching. It starts enabled unless you previously disabled it. Anyone with access to the unlocked browser profile can reveal this screen. The working ledger is stored in browser storage. Use a device lock and keep encrypted backups separate from their passphrases. CSV exports are readable without a password.
+
 ### Bank alerts and backup keys
 
 The web app recognises ICICI UPI mandates. A card bill acknowledgement adds no income. When the same paste contains one matching CRED CCBP mandate debit and one card bill acknowledgement for the same date and amount, History counts the debit once and excludes the repayment from spending. Different payment references stay separate.

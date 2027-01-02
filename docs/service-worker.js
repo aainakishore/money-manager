@@ -1,8 +1,8 @@
-const CACHE_NAME = "money-lens-e19aaac38206";
+const CACHE_NAME = "money-lens-19ceec1b377d";
 const ASSETS = [
   "./index.html", "./vendor/jsQR.js", "./vendor/pdf.js", "./vendor/pdf.worker.js", "./vendor/zxing.js", "./vendor/zxing_reader.wasm", "./manifest.webmanifest",
   "./icons/icon-192.png", "./icons/icon-512.png",
-  ...["styles.css", "school.css", "chapters.js", "course.js", "school.js", "app.js", "bank.js", "zepto.js", "market.js", "tools.js"]
+  ...["styles.css", "school.css", "chapters.js", "course.js", "school.js", "app.js", "bank.js", "amazon.js", "zepto.js", "market.js", "tools.js"]
     .map(name => `./${name}?v=${CACHE_NAME}`)
 ];
 
@@ -35,6 +35,16 @@ self.addEventListener("fetch", event => {
         if (response.ok) return response;
       } catch { /* Use the last complete installation while offline. */ }
       return (await caches.open(CACHE_NAME)).match("./index.html");
+    })());
+  } else if (["./vendor/tesseract.min.js","./vendor/worker.min.js","./vendor/tesseract-core-lstm.wasm.js","./vendor/eng.traineddata.gz"].includes(path)) {
+    // Keep the OCR engine optional for people who only use manual entries.
+    event.respondWith((async()=>{
+      const cache=await caches.open(CACHE_NAME);
+      const hit=await cache.match(request);
+      if(hit)return hit;
+      const response=await fetch(request);
+      if(response.ok)await cache.put(request,response.clone()).catch(()=>{});
+      return response;
     })());
   } else if (ASSETS.includes(path + url.search)) {
     event.respondWith(caches.open(CACHE_NAME).then(async cache => (await cache.match(request)) || fetch(request)));

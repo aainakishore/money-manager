@@ -22,3 +22,9 @@ graphify-out/.graphify_root
 moneylens-*.csv
 MoneyLens-*.txt
 node_modules/
+
+# Keep private receipts and transaction exports outside version control
+*.[pP][dD][fF]
+!tests/fixtures/*.pdf
+MoneyLens-*.csv
+transaction_text*.txt

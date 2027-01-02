@@ -1,1 +1,2 @@
 tests/fixtures/*.pdf binary
+docs/vendor/tesseract-core-lstm.wasm.js binary

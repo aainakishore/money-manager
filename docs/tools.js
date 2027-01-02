@@ -24,7 +24,7 @@
   }
 
   function privacyEnabled() {
-    try { return localStorage.getItem(privacyKey) === "on"; } catch { return false; }
+    try { return localStorage.getItem(privacyKey) !== "off"; } catch { return true; }
   }
 
   function showPrivacyCover() {
@@ -45,8 +45,19 @@
     };
   }
 
+  function hidePrivateDetails() {
+    const key=document.querySelector("[data-password]");
+    if(key && key.type==="text"){
+      key.type="password";
+      document.querySelector("[data-reveal]").textContent="Show";
+    }
+    if (privacyEnabled()) showPrivacyCover();
+  }
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden && privacyEnabled()) showPrivacyCover();
+    if (document.hidden) hidePrivateDetails();
+  });
+  window.addEventListener("pagehide",event=>{
+    if(event.persisted)hidePrivateDetails();
   });
 
   function coach(root, app) {

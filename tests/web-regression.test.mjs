@@ -412,3 +412,76 @@ test("itemised transfer completes a partial receipt only for verified matching l
  assert.ok(check({...existing,items:[{...part.items[0],name:"edited"}]}).known);
  assert.ok(check({...existing,items:incoming.items}).known);
 });
+
+vm.runInContext(readFileSync(new URL("../web/amazon.js",import.meta.url),"utf8"),ctx);
+const amz=ctx.MoneyLensAmazon;
+const demoOrder=(code,total)=>({id:"400-0000000-000000"+code,date:"2026-03-03",total,fees:0,items:[{name:"Demo",quantity:1,cost:total}]});
+const charge={id:"card",merchant:"AMAZON PAY IN G",date:"2026-03-03",amount:135,items:[]};
+test("repeat copies only purchase details to a fresh manual record with editable local time",()=>{
+ const original={...charge,merchant:"Metro",category:"Transport",subcategory:"Train",source:"upiDeepLink",time:"18:20",
+   items:[{id:"line",name:"Ticket",quantity:1,price:135,category:"Transport"}],upiReference:"old",upiRequest:"upi://pay",
+   bankFingerprint:"previous",receipt:{},split:{},liteFundingID:"old"};
+ const copy=ctx.repeatExpense(original,new Date(2026,2,4,8,5));
+ assert.equal(copy.date,"2026-03-04");assert.equal(copy.time,"08:05");
+ assert.equal(copy.amount,original.amount);assert.equal(copy.category,original.category);
+ assert.notEqual(copy.id,original.id);assert.notEqual(copy.items[0].id,original.items[0].id);
+ for(const key of ["upiRequest","upiReference","bankFingerprint","receipt","split","liteFundingID"])assert.ok(!(key in copy));
+ assert.equal(copy.source,"manual");assert.equal(original.time,"18:20");
+ const wire=ctx.toWire(copy);
+ assert.equal(ctx.fromWire(wire).time,"08:05");
+ assert.throws(()=>ctx.repeatExpense({...original,upiPending:true}));
+});
+test("combined Amazon orders attach to a single debit exactly once, including invoice-first imports",()=>{
+ const a=demoOrder(1,3500),b=demoOrder(2,2000),c=demoOrder(3,8000);
+ const waiting=amz.plan([],[a,b,c,a]);
+ assert.equal(waiting.duplicates,1);
+ const held=amz.apply([],waiting.orders,[],hint);
+ assert.equal(held.pending.length,3);assert.equal(held.transactions.length,0);
+ const {orders}=amz.plan([charge],held.pending);
+ assert.ok(orders.every(o=>o.target===charge.id));
+ const linked=amz.apply([charge],orders,orders.map(o=>o.target),hint);
+ assert.equal(linked.matched,1);assert.equal(linked.transactions.length,1);
+ assert.equal(linked.transactions[0].items.length,3);assert.equal(linked.transactions[0].amount,135);
+ assert.equal(amz.plan(linked.transactions,[a,b,c]).duplicates,3);
+ assert.equal(amz.plan([{...linked.transactions[0],receipt:{adapter:"Amazon"}}],[a,b,c]).duplicates,3);
+ assert.throws(()=>amz.apply([charge],orders,[charge.id],hint),/equal/);
+});
+test("ambiguous combinations, refunds, split bills and unrelated charges cannot auto-match",()=>{
+ const parts=[demoOrder(1,3500),demoOrder(2,10000)];
+ for(const patch of [{amount:135.01},{creditKind:"Refund"},{merchant:"Amazon Pay Cred"},{split:{}},{items:[{}]},{upiPending:true},{merchant:"Grocery store"}]){
+   assert.ok(amz.plan([{...charge,...patch}],parts).orders.every(o=>!o.target));
+ }
+ assert.ok(amz.plan([charge,{...charge,id:"different"}],parts).orders.every(o=>!o.target));
+ assert.ok(amz.plan([charge],[...parts,demoOrder(3,13500)]).orders.every(o=>!o.target));
+});
+test("printed order summary reconciles item quantities, fees and discount in paise",()=>{
+ const body="Order Summary\nOrder placed 3 March 2026 Order number 400-0000000-0000001\nItem(s) Subtotal: ₹150.00\nShipping: ₹0.00\nMarketplace Fee: ₹2.00\nTotal: ₹152.00\nPromotion Applied: -₹15.00\nGrand Total: ₹137.00\n2 x Demo pack\nSold by: Example\n₹75.00";
+ const p=amz.textSummary(body);
+ assert.equal(p.items[0].quantity,2);assert.equal(p.items[0].cost,13500);assert.equal(p.fees,200);
+ assert.throws(()=>amz.textSummary(body.replace("137.00","137.50")));
+});
+test("single-page Amazon tax invoices require all rows to agree with the total",()=>{
+ const line=(y,values)=>values.map(([x,s])=>({x,y,s}));
+ const cells=[...line(100,[[15,"Sl."],[110,"Description"],[246,"Unit Price"],[285,"Qty"],[514,"Total Amount"]]),
+ ...line(140,[[15,"1"],[110,"Demo rice"],[246,"₹50.00"],[285,"2"],[514,"₹100.00"]]),...line(196,[[28,"TOTAL:"],[514,"₹100.00"]])];
+ const text="Amazon Tax Invoice Order Number: 400-0000000-0000001 Order Date: 03.03.2026";
+ assert.equal(amz.taxInvoice(text,cells).items[0].quantity,2);
+ cells.at(-1).s="₹200.00";
+ assert.throws(()=>amz.taxInvoice(text,cells));
+});
+
+test("payment links reject ambiguous fields and unsafe invoice destinations",()=>{
+ const base="upi://pay?pa=shop@bank&am=10&";
+ for(const extra of ["url=javascript%3Aalert(1)","url=http://example.org","url=https://a@b.example",
+    "url=https://a.example&url=https://b.example","am%00=1","pn=%E2%80%AEshop","pa=second@bank"]){
+   assert.equal(ctx.parsePaymentQR(base+extra),null);
+ }
+ assert.ok(ctx.parsePaymentQR(base+"url=https%3A%2F%2Fexample.org%2Finvoice"));
+});
+test("a malformed waiting order cannot be restored from a backup",()=>{
+ const part=demoOrder(1,1200);
+ for(const patch of [{date:"2026-02-31"},{discount:-2},{items:[{name:"Demo",quantity:10001,cost:1200}]}]){
+   const transactions=JSON.stringify({format:"moneylens-local-1",transactions:[],records:[],pendingAmazon:[{...part,...patch}]});
+   assert.throws(()=>ctx.validateBackup({...ctx.backupSnapshot(),transactions}),/invalid/);
+ }
+});

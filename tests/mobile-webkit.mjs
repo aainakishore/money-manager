@@ -243,6 +243,10 @@ try{
   if(width===393){
     await page.click("[data-generate]");
     const generated=await page.locator("[data-password]").inputValue();
+    await page.click("[data-reveal]");
+    await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true})));
+    await page.click("#privacyCover button");
+    assert.equal(await page.getAttribute("[data-password]","type"),"password");
     assert.equal(generated.length,39);
     assert.ok(await page.locator("[data-backup]").isDisabled());
     await page.check("[data-kept]");
@@ -252,6 +256,7 @@ try{
     if(await page.locator("[data-files] button").count())await page.locator("[data-files] a").click();
     const file=await download;
     assert.match(file.suggestedFilename(),/\.mlbackup$/);
+    assert.equal(await page.inputValue("[data-password]"),"");
     const bytes=await readFile(await file.path());
     assert.equal(bytes.includes("Cab ride"),false);
     const before=await page.evaluate(()=>({...localStorage}));
@@ -265,6 +270,7 @@ try{
     await page.locator("[data-file]").setInputFiles({name:file.suggestedFilename(),mimeType:"application/octet-stream",buffer:bytes});
     await page.locator("[data-preview]").click();
     await page.locator("[data-restore]").waitFor({timeout:5000});
+    assert.equal(await page.inputValue("[data-unlock]"),"");
     page.once("dialog",dialog=>dialog.accept());
     await Promise.all([page.waitForEvent("load"),page.locator("[data-restore]").click()]);
     assert.deepEqual(await page.evaluate(()=>({...localStorage})),before);
@@ -370,6 +376,7 @@ try{
     const sms="ICICI Bank Savings Account XX999 is debited for Rs 120.00 on 15-Feb-26 at 10:30:00 for payment to EXAMPLE MART from UPI App. UPI Ref. No.: 001023.";
     await page.fill(".sms-paste textarea",sms+" "+sms);
     await page.click("[data-read]");
+    await page.locator(".bank-list input:checked").first().waitFor();
     assert.equal(await page.locator(".bank-list input:checked").count(),1);
     await page.click(".bank-sheet [data-add]");
     const entry=page.locator(".order-entry").filter({hasText:"EXAMPLE MART"});
@@ -450,6 +457,27 @@ try{
     await page.click(".zepto-sheet [data-save]");
     assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem("moneylens.transactions")).transactions.filter(t=>t.zeptoOrder).map(t=>[t.amount,t.items.length])),[[175,2]]);
   }
+  await page.reload();
+  await page.click('[data-tab="orders"]');
+  await page.click("#orders [data-amazon]");
+  assert.ok(await page.locator(".amazon-sheet input[type=file]").count());
+  await page.click(".amazon-sheet [data-close]");
+  const original=page.locator("#orders .order-entry").filter({hasText:"Cab ride"});
+  await original.locator("[data-log-again]").click();
+  const editor=page.locator("#import.active form");
+  assert.equal(await editor.locator("[data-amount]").inputValue(),"300");
+  assert.equal(await editor.locator("[data-lite-funding]").inputValue(),"");
+  assert.match(await editor.locator("[data-time]").inputValue(),/^\d\d:\d\d$/);
+  await editor.locator("[data-date]").fill("2025-08-16");
+  await editor.locator("[data-time]").fill("08:42");
+  await editor.locator("[data-merchant]").fill("Morning metro");
+  await page.reload();
+  assert.equal(await editor.locator("[data-time]").inputValue(),"08:42");
+  await editor.locator("button.primary[type=submit]").click();
+  await page.waitForSelector("#orders.active");
+  assert.equal(await original.count(),1);
+  assert.equal(await page.locator("#orders .order-entry").filter({hasText:"Morning metro"}).filter({hasText:"08:42"}).count(),1);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   console.log("WebKit layout and expense interactions passed at "+width+"px");
   await context.close();
  }

@@ -1321,3 +1321,26 @@ dialog.zepto-sheet {
 .pending-review button {flex:1 1 145px}
 .pending-review [data-pay-confirm] {color:var(--teal)}
 .upi-dialog [data-payee] {overflow-wrap:anywhere}
+
+.invoice-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}
+#orders .invoice-pair .zepto-open {margin:0;max-width:none;min-width:0}
+.amazon-open {background:linear-gradient(110deg,#392e29,#282b35 80%);border-color:#68503e}
+.amazon-open svg,.amazon-open span:last-child {color:#ffc482}
+.amazon-sheet .file-button {background:#463528;color:#ffdab0;border-color:#87633d}
+.a-sum {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px;background:#16392f;border:1px solid #396853;color:var(--teal);border-radius:14px;font-size:14px}
+.a-sum strong {font-size:18px;text-align:right;font-variant-numeric:tabular-nums}
+.a-sum small {font-size:12px}
+.a-groups {display:grid;gap:8px}
+.purchase-tools {flex-wrap:wrap;justify-content:flex-start}
+.purchase-tools .basket {margin-right:auto}
+.log-again {color:var(--teal);background:#8df0bc16}
+.repeat-note {font-size:14px;line-height:1.5;color:var(--teal);margin:0 0 15px}
+.expense-fields input[type=time] {min-width:0;width:100%;min-height:44px}
+@media(max-width:610px){
+  #orders .invoice-pair .zepto-open {padding:11px 10px;gap:6px;font-size:14px;align-items:flex-start}
+  .invoice-pair svg {width:20px;height:20px}
+  .invoice-pair .zepto-open small {margin-top:4px;font-size:11px}
+  .invoice-pair .zepto-open span:last-child {display:none}
+  .purchase-tools .basket {flex-basis:100%}
+}
+@media(max-width:360px){.invoice-pair svg{display:none}}

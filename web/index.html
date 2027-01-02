@@ -2,6 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; frame-src https://www.tradingview-widget.com" />
+    <meta name="referrer" content="no-referrer" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>MoneyLens</title>
     <meta name="description" content="Track money in and out, plan together and explore your spending." />
@@ -17,6 +19,7 @@
   <body>
     <noscript>MoneyLens needs JavaScript to run.</noscript>
     <div id="app"></div>
+    <script defer src="amazon.js"></script>
     <script defer src="zepto.js"></script>
     <script defer src="bank.js"></script>
     <script defer src="chapters.js"></script>
